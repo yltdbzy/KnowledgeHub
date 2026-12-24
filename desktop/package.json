@@ -7,7 +7,7 @@
   "author": "yltdbzy",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win portable nsis"
+    "dist": "electron-builder --win portable nsis --publish never"
   },
   "devDependencies": {
     "electron": "^45.8.2",
@@ -24,7 +24,6 @@
       "main.cjs",
       "package.json"
     ],
-    "electronDist": "node_modules/electron/dist",
     "extraResources": [
       {
         "from": "../dist",

@@ -152,7 +152,10 @@ export interface ArticleInput {
   cover_url?: string | null;
 }
 
+import { invalidateCorpusCache } from './ai';
+
 export async function createArticle(input: ArticleInput): Promise<string> {
+  invalidateCorpusCache();
   const id = input.id ?? crypto.randomUUID();
   const payload: TablesInsert<'articles'> = {
     id,
@@ -170,6 +173,7 @@ export async function createArticle(input: ArticleInput): Promise<string> {
 }
 
 export async function updateArticle(id: string, input: ArticleInput): Promise<void> {
+  invalidateCorpusCache();
   const payload: TablesUpdate<'articles'> = {
     title: input.title,
     summary: input.summary,
@@ -184,6 +188,7 @@ export async function updateArticle(id: string, input: ArticleInput): Promise<vo
 }
 
 export async function deleteArticle(id: string): Promise<void> {
+  invalidateCorpusCache();
   const { error } = await supabase.from('articles').delete().eq('id', id);
   if (error) throw error;
 }
@@ -563,6 +568,7 @@ export async function deleteCategory(categoryId: string): Promise<void> {
 }
 
 export async function setArticleRemoved(articleId: string, removed: boolean): Promise<void> {
+  invalidateCorpusCache();
   const { error } = await supabase.rpc('admin_set_article_removed', {
     p_article_id: articleId,
     p_removed: removed,

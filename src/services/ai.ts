@@ -51,16 +51,49 @@ export interface AiConfig {
   topK: number;
 }
 
+function clampTopK(value: unknown, fallback = 5): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.min(Math.floor(parsed), 10) : fallback;
+}
+
+/**
+ * 桌面壳注入的运行时配置（来自本地 config.json），优先于构建期环境变量。
+ * 这样同一个安装包换 key 只用改配置文件，不必重新打包。
+ */
+function runtimeAiConfig(): AiConfig | null {
+  const injected = typeof window === 'undefined' ? null : window.__KH_CONFIG__;
+  const ai = injected?.ai;
+  if (!ai || !ai.baseUrl) return null;
+  return {
+    baseUrl: String(ai.baseUrl).replace(/\/$/, ''),
+    apiKey: ai.apiKey ?? '',
+    model: ai.model || 'glm-4-flash',
+    embeddingModel: ai.embeddingModel ?? '',
+    topK: clampTopK(ai.topK),
+  };
+}
+
+export type AiConfigSource = 'local' | 'env' | 'none';
+
 export function aiConfig(): AiConfig {
+  const local = runtimeAiConfig();
+  if (local) return local;
+
   const env = import.meta.env;
-  const topK = Number(env.VITE_AI_TOP_K ?? 5);
   return {
     baseUrl: (env.VITE_AI_BASE_URL ?? '').replace(/\/$/, ''),
     apiKey: env.VITE_AI_API_KEY ?? '',
-    model: env.VITE_AI_MODEL ?? 'gpt-4o-mini',
+    model: env.VITE_AI_MODEL ?? 'glm-4-flash',
     embeddingModel: env.VITE_AI_EMBEDDING_MODEL ?? '',
-    topK: Number.isFinite(topK) && topK > 0 ? Math.min(Math.floor(topK), 10) : 5,
+    topK: clampTopK(env.VITE_AI_TOP_K),
   };
+}
+
+/** 当前配置来源：本地配置文件 / 构建期环境变量 / 未配置 */
+export function aiConfigSource(): AiConfigSource {
+  if (runtimeAiConfig()) return 'local';
+  if (import.meta.env.VITE_AI_BASE_URL) return 'env';
+  return 'none';
 }
 
 export function isLlmConfigured(config: AiConfig = aiConfig()): boolean {

@@ -19,3 +19,23 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+/** 桌面壳（Electron）注入的运行时配置，来自本地 config.json */
+interface RuntimeAiConfig {
+  baseUrl?: string;
+  apiKey?: string;
+  model?: string;
+  embeddingModel?: string;
+  topK?: number;
+}
+
+interface KhDesktopBridge {
+  isDesktop: boolean;
+  configPath: string;
+  saveConfig(config: { ai: RuntimeAiConfig }): Promise<{ ok: boolean; path?: string }>;
+}
+
+interface Window {
+  __KH_CONFIG__?: { ai?: RuntimeAiConfig } | null;
+  khDesktop?: KhDesktopBridge;
+}

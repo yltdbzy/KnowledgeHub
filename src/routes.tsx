@@ -13,6 +13,7 @@ const CategoryPage = lazy(() => import('./pages/CategoryPage'));
 const TagPage = lazy(() => import('./pages/TagPage'));
 const AuthorPage = lazy(() => import('./pages/AuthorPage'));
 const AiAssistantPage = lazy(() => import('./pages/AiAssistantPage'));
+const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const FavoritesPage = lazy(() => import('./pages/FavoritesPage'));
 const NotificationsPage = lazy(() => import('./pages/NotificationsPage'));
 const ImportPage = lazy(() => import('./pages/ImportPage'));
@@ -108,6 +109,13 @@ export const routes: RouteConfig[] = [
     path: '/ai',
     element: page(<AiAssistantPage />),
     public: true,
+  },
+  {
+    name: 'AI 配置',
+    path: '/settings',
+    element: page(<SettingsPage />),
+    public: true,
+    visible: false,
   },
   {
     name: '导入导出',

@@ -1,7 +1,7 @@
 // KnowledgeHub 桌面客户端主进程
 // 作用：起一个只监听 127.0.0.1 的静态服务器托管 dist，再把窗口指向它。
 // 这样做的好处是 React Router 的 BrowserRouter 无需改成 HashRouter，刷新与深链接都正常。
-const { app, BrowserWindow, Menu, shell } = require('electron');
+const { app, BrowserWindow, Menu, shell, ipcMain } = require('electron');
 const path = require('node:path');
 const http = require('node:http');
 const fs = require('node:fs');
@@ -62,6 +62,23 @@ function startServer() {
 
 let mainWindow = null;
 
+// 本地 AI 配置文件：%APPDATA%/KnowledgeHub/config.json（或对应平台的 userData 目录）
+function configPath() {
+  return path.join(app.getPath('userData'), 'config.json');
+}
+
+ipcMain.handle('kh:save-config', (_event, config) => {
+  try {
+    const file = configPath();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(config, null, 2), 'utf8');
+    return { ok: true, path: file };
+  } catch (error) {
+    console.error('写入本地配置失败：', error);
+    return { ok: false };
+  }
+});
+
 async function createWindow() {
   const port = await startServer();
   mainWindow = new BrowserWindow({
@@ -73,9 +90,12 @@ async function createWindow() {
     backgroundColor: '#f4f1ea',
     autoHideMenuBar: true,
     webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true,
+      // preload 需要读取本地 config.json，因此关闭渲染进程沙箱；上下文隔离仍然开启
+      sandbox: false,
+      additionalArguments: ['--kh-config-path=' + configPath()],
     },
   });
 

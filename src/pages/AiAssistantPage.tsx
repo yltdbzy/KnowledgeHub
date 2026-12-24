@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import PageMeta from '@/components/common/PageMeta';
 import { formatDate } from '@/lib/format';
-import { aiConfig, askKnowledge, isLlmConfigured, type AiAnswer, type AiSource } from '@/services/ai';
+import { aiConfig, aiConfigSource, askKnowledge, isLlmConfigured, type AiAnswer, type AiSource } from '@/services/ai';
 import { getPlatformOverview } from '@/services/api';
 import type { PlatformOverview } from '@/types/types';
 
@@ -28,6 +28,7 @@ export default function AiAssistantPage() {
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const config = aiConfig();
   const llmReady = isLlmConfigured(config);
+  const source = aiConfigSource();
 
   useEffect(() => {
     getPlatformOverview().then(setOverview).catch(() => setOverview(null));
@@ -70,7 +71,14 @@ export default function AiAssistantPage() {
           没有检索到内容时会直接说明，不会凭空作答。
         </p>
         <div className="mt-4 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-          <span className="sig-chip">{llmReady ? `大模型：${config.model}` : '未配置大模型 · 仅检索摘录'}</span>
+          <span className="sig-chip">
+            {llmReady ? '大模型：' + config.model + (source === 'local' ? '（本地配置）' : '（环境变量）') : '未配置大模型 · 仅检索摘录'}
+          </span>
+          {llmReady ? null : (
+            <Link to="/settings" className="text-primary underline-offset-4 hover:underline">
+              去配置
+            </Link>
+          )}
           <span className="sig-chip">{config.embeddingModel ? `语义重排：${config.embeddingModel}` : '语义重排未启用'}</span>
           {overview ? <span className="sig-chip">知识库 {overview.published} 篇</span> : null}
           <Link to="/topics" className="text-primary underline-offset-4 hover:underline">

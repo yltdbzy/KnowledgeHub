@@ -1,0 +1,51 @@
+{
+  "name": "knowledgehub-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "KnowledgeHub 桌面客户端（Electron 壳，内嵌本地静态服务器）",
+  "main": "main.cjs",
+  "author": "yltdbzy",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable nsis"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.yltdbzy.knowledgehub",
+    "productName": "KnowledgeHub",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.cjs",
+      "package.json"
+    ],
+    "electronDist": "node_modules/electron/dist",
+    "extraResources": [
+      {
+        "from": "../dist",
+        "to": "dist"
+      }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        "portable",
+        "nsis"
+      ]
+    },
+    "portable": {
+      "artifactName": "KnowledgeHub-便携版.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "KnowledgeHub-安装版.exe"
+    }
+  }
+}

@@ -34,3 +34,8 @@ supabase/.temp
 # 本地任务材料与临时探测脚本：可能含明文账号密码或一次性脚本，禁止入库与打包
 tasks/
 probe_db.py
+
+# 桌面客户端产物
+release/
+desktop/release/
+desktop/node_modules/

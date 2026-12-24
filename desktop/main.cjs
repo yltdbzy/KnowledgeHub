@@ -1,0 +1,106 @@
+// KnowledgeHub 桌面客户端主进程
+// 作用：起一个只监听 127.0.0.1 的静态服务器托管 dist，再把窗口指向它。
+// 这样做的好处是 React Router 的 BrowserRouter 无需改成 HashRouter，刷新与深链接都正常。
+const { app, BrowserWindow, Menu, shell } = require('electron');
+const path = require('node:path');
+const http = require('node:http');
+const fs = require('node:fs');
+
+const DIST = app.isPackaged
+  ? path.join(process.resourcesPath, 'dist')
+  : path.join(__dirname, '..', 'dist');
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.map': 'application/json',
+};
+
+function startServer() {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const pathname = decodeURIComponent((req.url || '/').split('?')[0]);
+      const candidate = path.join(DIST, pathname === '/' ? 'index.html' : pathname);
+
+      if (!candidate.startsWith(DIST)) {
+        res.statusCode = 403;
+        res.end('Forbidden');
+        return;
+      }
+
+      fs.stat(candidate, (err, stat) => {
+        // 未知路径回落 index.html，交给前端路由处理
+        const target = err || stat.isDirectory() ? path.join(DIST, 'index.html') : candidate;
+        fs.readFile(target, (readErr, buffer) => {
+          if (readErr) {
+            res.statusCode = 404;
+            res.end('Not found');
+            return;
+          }
+          res.setHeader('Content-Type', MIME[path.extname(target).toLowerCase()] || 'application/octet-stream');
+          res.end(buffer);
+        });
+      });
+    });
+
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve(server.address().port));
+  });
+}
+
+let mainWindow = null;
+
+async function createWindow() {
+  const port = await startServer();
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 860,
+    minWidth: 960,
+    minHeight: 640,
+    title: 'KnowledgeHub',
+    backgroundColor: '#f4f1ea',
+    autoHideMenuBar: true,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  mainWindow.loadURL('http://127.0.0.1:' + port + '/');
+
+  // 站外链接一律交给系统浏览器，不在应用内开新窗口
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+app.whenReady().then(async () => {
+  Menu.setApplicationMenu(null);
+  await createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  app.quit();
+});

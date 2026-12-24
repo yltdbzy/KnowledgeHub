@@ -8,7 +8,9 @@
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.check.json --noEmit",
     "test": "vitest run --config vitest.node.config.ts",
-    "lint": "devkit-lint"
+    "lint": "devkit-lint",
+    "app:dev": "vite build && npm --prefix desktop install --no-audit --no-fund && npm --prefix desktop run start",
+    "app:build": "vite build && npm --prefix desktop install --no-audit --no-fund && npm --prefix desktop run dist"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",

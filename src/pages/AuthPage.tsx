@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useAuth } from '@/contexts/AuthContext';
-import { validatePassword, validateUsername } from '@/lib/format';
+import { isEmailIdentifier, validateIdentifier, validatePassword } from '@/lib/format';
 import { usernameTaken } from '@/services/api';
 
 type Mode = 'login' | 'register';
@@ -35,9 +35,9 @@ export default function AuthPage() {
     event.preventDefault();
     setError(null);
 
-    const usernameError = validateUsername(username);
-    if (usernameError) {
-      setError(usernameError);
+    const identifierError = validateIdentifier(username);
+    if (identifierError) {
+      setError(identifierError);
       return;
     }
     const passwordError = validatePassword(password);
@@ -57,10 +57,12 @@ export default function AuthPage() {
     setSubmitting(true);
     try {
       if (mode === 'register') {
-        const taken = await usernameTaken(username.trim());
-        if (taken) {
-          setError('用户名已被占用，换一个试试');
-          return;
+        if (!isEmailIdentifier(username.trim())) {
+          const taken = await usernameTaken(username.trim());
+          if (taken) {
+            setError('用户名已被占用，换一个试试');
+            return;
+          }
         }
         const { error: signUpError } = await signUpWithUsername(username.trim(), password);
         if (signUpError) throw signUpError;

@@ -33,6 +33,20 @@ export function validateUsername(value: string): string | null {
   return null;
 }
 
+/** 登录标识符：允许直接填完整邮箱（含 @），否则按用户名处理 */
+export function isEmailIdentifier(value: string): boolean {
+  return value.includes('@');
+}
+
+export function validateIdentifier(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return '请输入用户名或邮箱';
+  if (isEmailIdentifier(trimmed)) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed) ? null : '邮箱格式不正确';
+  }
+  return validateUsername(trimmed);
+}
+
 export function validatePassword(value: string): string | null {
   if (!value) return '请输入密码';
   if (value.length < 6) return '密码至少 6 位';

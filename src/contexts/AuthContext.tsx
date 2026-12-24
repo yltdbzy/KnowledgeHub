@@ -97,7 +97,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signInWithUsername = async (username: string, password: string) => {
     try {
-      const email = `${username}@miaoda.com`;
+      const email = username.includes('@') ? username.trim() : `${username}@miaoda.com`;
       const { data, error } = await supabase.auth.signInWithPassword({
         email,
         password,
@@ -119,11 +119,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signUpWithUsername = async (username: string, password: string) => {
     try {
-      const email = `${username}@miaoda.com`;
+      const email = username.includes('@') ? username.trim() : `${username}@miaoda.com`;
       const { error } = await supabase.auth.signUp({
         email,
         password,
-        options: { data: { username } },
+        options: { data: { username: username.includes('@') ? username.split('@')[0] : username } },
       });
 
       if (error) throw error;

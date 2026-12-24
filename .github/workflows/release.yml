@@ -1,0 +1,47 @@
+name: Release
+
+# 推一个 v* 标签就自动构建 Windows 包并附到 Release，仓库里不放二进制
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: 安装前端依赖
+        run: npm ci
+
+      - name: 构建前端
+        run: npm run build
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || 'https://placeholder.supabase.co' }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || 'placeholder-anon-key' }}
+          VITE_AI_BASE_URL: ${{ secrets.VITE_AI_BASE_URL || '' }}
+          VITE_AI_API_KEY: ${{ secrets.VITE_AI_API_KEY || '' }}
+          VITE_AI_MODEL: ${{ secrets.VITE_AI_MODEL || '' }}
+
+      - name: 安装桌面端依赖
+        run: npm ci --prefix desktop
+
+      - name: 打包 Windows 安装包
+        run: npm --prefix desktop run dist
+
+      - name: 上传到 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: desktop/release/*.exe
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

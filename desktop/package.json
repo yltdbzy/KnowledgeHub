@@ -38,13 +38,13 @@
       ]
     },
     "portable": {
-      "artifactName": "KnowledgeHub-便携版.exe"
+      "artifactName": "KnowledgeHub-portable.exe"
     },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
-      "artifactName": "KnowledgeHub-安装版.exe"
+      "artifactName": "KnowledgeHub-setup.exe"
     }
   }
 }

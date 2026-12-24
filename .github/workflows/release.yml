@@ -38,10 +38,16 @@ jobs:
       - name: 打包 Windows 安装包
         run: npm --prefix desktop run dist
 
-      - name: 上传到 Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: desktop/release/*.exe
-          generate_release_notes: true
+      - name: 发布到 Release
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          ls -l desktop/release
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" desktop/release/*.exe --clobber
+          else
+            gh release create "$TAG" desktop/release/*.exe --title "$TAG" --generate-notes
+          fi

@@ -1,0 +1,23 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VITE_SUPABASE_URL: ${VITE_SUPABASE_URL}
+        VITE_SUPABASE_ANON_KEY: ${VITE_SUPABASE_ANON_KEY}
+        VITE_AI_BASE_URL: ${VITE_AI_BASE_URL:-}
+        VITE_AI_API_KEY: ${VITE_AI_API_KEY:-}
+        VITE_AI_MODEL: ${VITE_AI_MODEL:-}
+        VITE_AI_EMBEDDING_MODEL: ${VITE_AI_EMBEDDING_MODEL:-}
+        VITE_AI_TOP_K: ${VITE_AI_TOP_K:-}
+    image: knowledgehub-web:latest
+    container_name: knowledgehub-web
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3

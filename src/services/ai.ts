@@ -1,0 +1,340 @@
+import { supabase } from '@/db/supabase';
+import {
+  cosine,
+  extractSnippet,
+  extractiveSummary,
+  pickKeywords,
+  rankDocuments,
+  stripMarkdown,
+  tokenize,
+  type KnowledgeDoc,
+  type RankedDoc,
+} from '@/lib/retrieval';
+
+export type { KnowledgeDoc };
+
+/**
+ * 阶段 8：AI 智能知识库的前端实现。
+ *
+ * 设计原则：
+ * - 检索永远可用：基于文章标题/摘要/正文的 BM25 词法检索，不依赖任何外部服务；
+ * - 生成按配置启用：配置 VITE_AI_BASE_URL + VITE_AI_API_KEY + VITE_AI_MODEL 后，
+ *   把检索到的片段作为唯一上下文交给大模型，并要求标注来源；
+ * - 语义重排可选：配置 VITE_AI_EMBEDDING_MODEL 后，对候选片段做向量余弦重排，
+ *   向量只在请求时计算，不写入数据库；
+ * - 没有检索证据时不编造答案，直接说明未检索到。
+ */
+
+export interface AiSource {
+  id: string;
+  title: string;
+  author: string;
+  publishedAt: string | null;
+  snippet: string;
+  score: number;
+  url: string;
+}
+
+export interface AiAnswer {
+  /** llm：大模型基于检索片段生成；retrieval：仅返回检索结果摘录 */
+  mode: 'llm' | 'retrieval';
+  answer: string;
+  sources: AiSource[];
+  notice: string;
+}
+
+export interface AiConfig {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  embeddingModel: string;
+  topK: number;
+}
+
+export function aiConfig(): AiConfig {
+  const env = import.meta.env;
+  const topK = Number(env.VITE_AI_TOP_K ?? 5);
+  return {
+    baseUrl: (env.VITE_AI_BASE_URL ?? '').replace(/\/$/, ''),
+    apiKey: env.VITE_AI_API_KEY ?? '',
+    model: env.VITE_AI_MODEL ?? 'gpt-4o-mini',
+    embeddingModel: env.VITE_AI_EMBEDDING_MODEL ?? '',
+    topK: Number.isFinite(topK) && topK > 0 ? Math.min(Math.floor(topK), 10) : 5,
+  };
+}
+
+export function isLlmConfigured(config: AiConfig = aiConfig()): boolean {
+  return Boolean(config.baseUrl && config.apiKey && config.model);
+}
+
+// 语料缓存：避免每次提问都全量拉取文章正文，默认 5 分钟失效
+const CORPUS_TTL_MS = 5 * 60 * 1000;
+
+let corpusCache: { docs: KnowledgeDoc[]; limit: number; at: number } | null = null;
+let corpusInflight: { limit: number; promise: Promise<KnowledgeDoc[]> } | null = null;
+
+/** 文章发布、下架后调用，让下一次提问重新拉取语料 */
+export function invalidateCorpusCache(): void {
+  corpusCache = null;
+}
+
+async function loadCorpus(limit: number): Promise<KnowledgeDoc[]> {
+  const { data, error } = await supabase
+    .from('articles')
+    .select('id, title, summary, content, author_name, published_at')
+    .eq('status', 'published')
+    .eq('is_removed', false)
+    .order('published_at', { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  return (data ?? []) as KnowledgeDoc[];
+}
+
+async function fetchCorpus(limit = 400): Promise<KnowledgeDoc[]> {
+  const cached = corpusCache;
+  if (cached && cached.limit >= limit && Date.now() - cached.at < CORPUS_TTL_MS) return cached.docs;
+
+  const pending = corpusInflight;
+  if (pending && pending.limit >= limit) return pending.promise;
+
+  const promise = loadCorpus(limit);
+  corpusInflight = { limit, promise };
+  try {
+    const docs = await promise;
+    corpusCache = { docs, limit, at: Date.now() };
+    return docs;
+  } finally {
+    if (corpusInflight?.promise === promise) corpusInflight = null;
+  }
+}
+
+const REQUEST_TIMEOUT_MS = 60_000;
+
+/** 带超时的 fetch：本地模型首字较慢，超时后交给上层降级，避免页面一直转圈 */
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new Error(`请求超时（${Math.round(timeoutMs / 1000)} 秒）`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callChat(messages: { role: 'system' | 'user'; content: string }[], config: AiConfig): Promise<string> {
+  const response = await fetchWithTimeout(`${config.baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${config.apiKey}`,
+    },
+    body: JSON.stringify({ model: config.model, temperature: 0.2, messages }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`模型服务返回 ${response.status}`);
+  }
+  const payload = (await response.json()) as { choices?: { message?: { content?: string } }[] };
+  const content = payload.choices?.[0]?.message?.content?.trim();
+  if (!content) throw new Error('模型没有返回内容');
+  return content;
+}
+
+async function callEmbeddings(inputs: string[], config: AiConfig): Promise<number[][]> {
+  const response = await fetchWithTimeout(`${config.baseUrl}/embeddings`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${config.apiKey}`,
+    },
+    body: JSON.stringify({ model: config.embeddingModel, input: inputs }),
+  });
+  if (!response.ok) throw new Error(`向量服务返回 ${response.status}`);
+  const payload = (await response.json()) as { data?: { embedding: number[] }[] };
+  return (payload.data ?? []).map((item) => item.embedding);
+}
+
+/** 语义重排（可选）：把词法候选与问题一起向量化，按余弦相似度融合排序 */
+async function semanticRerank(question: string, candidates: RankedDoc[], config: AiConfig): Promise<RankedDoc[]> {
+  if (!config.embeddingModel || candidates.length < 2) return candidates;
+
+  try {
+    const inputs = [question, ...candidates.map((item) => `${item.doc.title}\n${item.doc.summary}`)];
+    const vectors = await callEmbeddings(inputs, config);
+    if (vectors.length !== inputs.length) return candidates;
+
+    const [queryVector, ...docVectors] = vectors;
+    const maxScore = Math.max(...candidates.map((item) => item.score), 1);
+    return candidates
+      .map((item, index) => ({
+        doc: item.doc,
+        score: (0.4 * item.score) / maxScore + 0.6 * cosine(queryVector, docVectors[index]),
+      }))
+      .sort((left, right) => right.score - left.score);
+  } catch (error) {
+    console.warn('语义重排失败，退回词法检索:', error);
+    return candidates;
+  }
+}
+
+function buildSource(item: RankedDoc, question: string): AiSource {
+  return {
+    id: item.doc.id,
+    title: item.doc.title,
+    author: item.doc.author_name || '佚名',
+    publishedAt: item.doc.published_at,
+    snippet: extractSnippet(item.doc.content || item.doc.summary, question),
+    score: Number(item.score.toFixed(3)),
+    url: `/articles/${item.doc.id}`,
+  };
+}
+
+function retrievalExcerpt(ranked: RankedDoc[], question: string): string {
+  return ranked
+    .slice(0, 3)
+    .map(
+      (item, index) =>
+        `[${index + 1}] 《${item.doc.title}》——${extractSnippet(item.doc.content, question, 120)}`,
+    )
+    .join('\n\n');
+}
+
+/**
+ * 知识问答：先检索，再按配置决定是否调用大模型。
+ * 没有检索结果时直接返回“未检索到”，不调用模型，避免无依据编造。
+ */
+export async function askKnowledge(question: string, options: { topK?: number } = {}): Promise<AiAnswer> {
+  const config = aiConfig();
+  const topK = options.topK ?? config.topK;
+  const trimmed = question.trim();
+
+  if (!trimmed) {
+    return { mode: 'retrieval', answer: '', sources: [], notice: '先输入一个问题。' };
+  }
+
+  const corpus = await fetchCorpus();
+  if (!corpus.length) {
+    return {
+      mode: 'retrieval',
+      answer: '',
+      sources: [],
+      notice: '知识库里还没有已发布文章，先写点内容再来提问。',
+    };
+  }
+
+  const lexical = rankDocuments(trimmed, corpus, Math.max(topK * 3, 12));
+  if (!lexical.length) {
+    return {
+      mode: 'retrieval',
+      answer: '',
+      sources: [],
+      notice: '没有检索到相关片段。换个说法或补充关键词再试，例如换成文章中出现的术语。',
+    };
+  }
+
+  const ranked = (await semanticRerank(trimmed, lexical, config)).slice(0, topK);
+  const sources = ranked.map((item) => buildSource(item, trimmed));
+
+  if (!isLlmConfigured(config)) {
+    return {
+      mode: 'retrieval',
+      answer: retrievalExcerpt(ranked, trimmed),
+      sources,
+      notice: '当前未配置大模型（VITE_AI_BASE_URL / VITE_AI_API_KEY / VITE_AI_MODEL），展示的是检索到的原文片段，未做任何生成。',
+    };
+  }
+
+  const context = ranked
+    .map(
+      (item, index) =>
+        `[${index + 1}] 标题：${item.doc.title}\n作者：${item.doc.author_name || '佚名'}\n摘要：${item.doc.summary}\n正文：${stripMarkdown(item.doc.content).slice(0, 1200)}`,
+    )
+    .join('\n\n');
+
+  try {
+    const answer = await callChat(
+      [
+        {
+          role: 'system',
+          content:
+            '你是 KnowledgeHub 的知识库助手。只能依据用户提供的资料片段回答，禁止补充资料之外的事实。' +
+            '资料以 [1]、[2] 编号。回答用中文，先给结论再给依据，并在句末用 [编号] 标注来源。' +
+            '如果资料不足以回答，直接说明“资料中没有相关内容”，不要猜测。',
+        },
+        { role: 'user', content: `资料：\n${context}\n\n问题：${trimmed}` },
+      ],
+      config,
+    );
+    return {
+      mode: 'llm',
+      answer,
+      sources,
+      notice: `回答基于检索到的 ${ranked.length} 篇资料，由 ${config.model} 生成，请以原文为准。`,
+    };
+  } catch (error) {
+    console.error('大模型调用失败:', error);
+    return {
+      mode: 'retrieval',
+      answer: retrievalExcerpt(ranked, trimmed),
+      sources,
+      notice: '大模型调用失败，已退回为检索结果摘录；请检查 VITE_AI_* 配置或额度。',
+    };
+  }
+}
+
+async function enhance(prompt: string, fallback: string): Promise<{ text: string; usedLlm: boolean }> {
+  const config = aiConfig();
+  if (!isLlmConfigured(config)) return { text: fallback, usedLlm: false };
+  try {
+    const text = await callChat(
+      [
+        {
+          role: 'system',
+          content: '你是中文写作助手，输出简洁、具体，不要解释过程，不要加引号或前缀。',
+        },
+        { role: 'user', content: prompt },
+      ],
+      config,
+    );
+    return { text: text.trim(), usedLlm: true };
+  } catch (error) {
+    console.error('AI 建议生成失败:', error);
+    return { text: fallback, usedLlm: false };
+  }
+}
+
+export async function suggestSummary(content: string): Promise<{ text: string; usedLlm: boolean }> {
+  const plain = stripMarkdown(content).slice(0, 3000);
+  return enhance(`为下面的文章写一句 80 字以内的中文摘要，只输出摘要本身：\n${plain}`, extractiveSummary(content, 110));
+}
+
+export async function suggestTitle(content: string): Promise<{ text: string; usedLlm: boolean }> {
+  const plain = stripMarkdown(content).slice(0, 3000);
+  const keywords = pickKeywords(content, 3).join('');
+  return enhance(
+    `根据下面的正文，给出 3 个不超过 20 字的中文标题候选，每行一个，不要编号：\n${plain}`,
+    keywords ? `${keywords}：实践笔记` : '未命名笔记',
+  );
+}
+
+export async function suggestTags(
+  content: string,
+  existingTags: string[] = [],
+): Promise<{ text: string; usedLlm: boolean }> {
+  const plain = stripMarkdown(content).slice(0, 3000);
+  const matched = existingTags.filter((tag) => plain.includes(tag)).slice(0, 4);
+  const keywords = pickKeywords(content, 6);
+  const fallback = Array.from(new Set([...matched, ...keywords])).slice(0, 5).join('、');
+
+  return enhance(
+    `已有标签：${existingTags.join('、') || '无'}。为下面的正文推荐 3~5 个中文标签，优先复用已有标签，用顿号分隔，不要解释：\n${plain}`,
+    fallback,
+  );
+}
+
+export { tokenize };

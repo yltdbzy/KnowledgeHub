@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 类型检查
+        run: npm run typecheck
+
+      - name: 单元测试（检索与工具函数）
+        run: npm test
+
+      - name: 生产构建
+        run: npm run build
+        env:
+          # 公开仓库没有配置 secrets 时用占位值，保证 fork 之后 CI 仍能跑通构建
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || 'https://placeholder.supabase.co' }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || 'placeholder-anon-key' }}
+          VITE_AI_BASE_URL: ${{ secrets.VITE_AI_BASE_URL || '' }}
+          VITE_AI_API_KEY: ${{ secrets.VITE_AI_API_KEY || '' }}
+          VITE_AI_MODEL: ${{ secrets.VITE_AI_MODEL || '' }}

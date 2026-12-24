@@ -1,0 +1,16 @@
+node_modules
+dist
+dist-ssr
+.git
+.github
+.vscode
+.idea
+test-results
+coverage
+*.log
+.env
+.env.*
+!.env.example
+supabase/.temp
+docs
+tasks

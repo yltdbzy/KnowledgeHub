@@ -1,0 +1,375 @@
+/* stylelint-disable */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Definition of the design system. All colors, gradients, fonts, etc should be defined here.
+All colors MUST be HSL.
+*/
+
+@layer base {
+  :root {
+    --radius: 0.125rem;
+    --background: 220 27% 98%;
+    --foreground: 219 51% 12%;
+    --card: 0 0% 100%;
+    --card-foreground: 219 51% 12%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 219 51% 12%;
+    --primary: 214 52% 25%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 214 30% 93%;
+    --secondary-foreground: 214 52% 25%;
+    --muted: 216 33% 95%;
+    --muted-foreground: 215 14% 38%;
+    --accent: 43 89% 38%;
+    --accent-foreground: 219 51% 12%;
+    --destructive: 0 72% 44%;
+    --border: 215 26% 86%;
+    --input: 215 26% 86%;
+    --ring: 214 52% 25%;
+    --chart-1: 12 76% 61%;
+    --chart-2: 173 58% 39%;
+    --chart-3: 197 37% 24%;
+    --chart-4: 43 74% 66%;
+    --chart-5: 27 87% 67%;
+    --sidebar-background: 220 27% 98%;
+    --sidebar-foreground: 219 51% 12%;
+    --sidebar-primary: 214 52% 25%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 43 89% 38%;
+    --sidebar-accent-foreground: 219 51% 12%;
+    --sidebar-border: 215 26% 86%;
+    --sidebar-ring: 214 52% 25%;
+    --destructive-foreground: 0 0% 100%;
+    /* custom tokens | registered by miaoda-super-design */
+    --sig-gold: 42.7 88.7% 38.2%;
+    --sig-rule: 216.5 27.1% 83.3%;
+    --sig-ink: 218.7 50.8% 12%;
+    --sig-ease: cubic-bezier(.23, 1, .32, 1);
+  }
+
+  .dark {
+    --background: 222.2 84% 4.9%;
+    --foreground: 210 40% 98%;
+    --card: 222.2 84% 4.9%;
+    --card-foreground: 210 40% 98%;
+    --popover: 222.2 84% 4.9%;
+    --popover-foreground: 210 40% 98%;
+    --primary: 210 40% 98%;
+    --primary-foreground: 222.2 47.4% 11.2%;
+    --secondary: 217.2 32.6% 17.5%;
+    --secondary-foreground: 210 40% 98%;
+    --muted: 217.2 32.6% 17.5%;
+    --muted-foreground: 215 20.2% 65.1%;
+    --accent: 217.2 32.6% 17.5%;
+    --accent-foreground: 210 40% 98%;
+    --destructive: 0 62.8% 30.6%;
+    --border: 217.2 32.6% 17.5%;
+    --input: 217.2 32.6% 17.5%;
+    --ring: 212.7 26.8% 83.9%;
+    --chart-1: 220 70% 50%;
+    --chart-2: 160 60% 45%;
+    --chart-3: 30 80% 55%;
+    --chart-4: 280 65% 60%;
+    --chart-5: 340 75% 55%;
+    --sidebar-background: 240 5.9% 10%;
+    --sidebar-foreground: 240 4.8% 95.9%;
+    --sidebar-primary: 224.3 76.3% 48%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 240 3.7% 15.9%;
+    --sidebar-accent-foreground: 240 4.8% 95.9%;
+    --sidebar-border: 240 3.7% 15.9%;
+    --sidebar-ring: 217.2 91.2% 59.8%;
+    --destructive-foreground: 210 40% 98%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    font-family: 'JiangChengHei', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    font-size: 16px;
+    line-height: 1.75;
+    font-synthesis: none;
+    line-break: strict;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+}
+
+/* ===== 字体：墨靛书房 ===== */
+@font-face {
+  font-family: 'Source Han Serif CN';
+  src: url('https://resource-static.bj.bcebos.com/fonts-skill/SourceHanSerifCN-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Source Han Serif CN';
+  src: url('https://resource-static.bj.bcebos.com/fonts-skill/SourceHanSerifCN-SemiBold.ttf') format('truetype');
+  font-weight: 600;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'JiangChengHei';
+  src: url('https://resource-static.bj.bcebos.com/fonts-skill/JiangChengHei_Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'JiangChengHei';
+  src: url('https://resource-static.bj.bcebos.com/fonts-skill/JiangChengHei_Medium.ttf') format('truetype');
+  font-weight: 500;
+  font-display: swap;
+}
+
+/* ===== 签名样式：卷号 · 引线 · 纸面 ===== */
+.sig-serif {
+  font-family: 'Source Han Serif CN', 'Songti SC', 'SimSun', serif;
+}
+
+.sig-mark {
+  position: relative;
+  display: block;
+  width: 20px;
+  height: 20px;
+  background: hsl(var(--primary));
+}
+
+.sig-mark::after {
+  content: '';
+  position: absolute;
+  inset: 4px -5px -5px 4px;
+  border: 1px solid hsl(var(--sig-gold));
+}
+
+.sig-nav {
+  display: block;
+  padding: 8px 12px;
+  border-radius: 2px;
+  border-left: 2px solid transparent;
+  font-size: 14px;
+  color: hsl(var(--muted-foreground));
+  transition:
+    color 0.2s var(--sig-ease),
+    background-color 0.2s var(--sig-ease),
+    border-color 0.2s var(--sig-ease);
+}
+
+.sig-nav:hover {
+  color: hsl(var(--foreground));
+  background: hsl(var(--muted));
+}
+
+.sig-nav.is-current {
+  color: hsl(var(--primary));
+  background: hsl(var(--secondary));
+  border-left-color: hsl(var(--sig-gold));
+  font-weight: 500;
+}
+
+.sig-vertical {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+}
+
+.sig-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 2px;
+  padding: 12px 24px;
+  font-size: 14px;
+  font-weight: 500;
+  transition:
+    background-color 0.2s var(--sig-ease),
+    color 0.2s var(--sig-ease),
+    border-color 0.2s var(--sig-ease),
+    translate 0.2s var(--sig-ease);
+}
+
+.sig-btn-primary {
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+}
+
+.sig-btn-primary:hover {
+  background: color-mix(in srgb, hsl(var(--primary)) 86%, hsl(var(--foreground)));
+  translate: 0 -1px;
+}
+
+.sig-btn-ghost {
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+}
+
+.sig-btn-ghost:hover {
+  border-color: hsl(var(--primary));
+  color: hsl(var(--primary));
+}
+
+.sig-leader {
+  flex: 1 1 auto;
+  height: 1px;
+  background-image: repeating-linear-gradient(to right, hsl(var(--sig-rule)) 0 4px, transparent 4px 9px);
+}
+
+.sig-reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 0.4s var(--sig-ease),
+    opacity 0.3s var(--sig-ease);
+}
+
+.sig-reveal > span {
+  overflow: hidden;
+}
+
+.sig-row:hover .sig-reveal,
+.sig-row:focus-within .sig-reveal {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.sig-plate {
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--muted));
+}
+
+.sig-plate img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.sig-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 2px;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+  transition:
+    border-color 0.2s var(--sig-ease),
+    color 0.2s var(--sig-ease);
+}
+
+.sig-chip:hover {
+  border-color: hsl(var(--sig-gold));
+  color: hsl(var(--foreground));
+}
+
+.sig-index {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  color: hsl(var(--muted-foreground));
+}
+
+/* 正文 Markdown 排版：只消费语义 token */
+.sig-prose {
+  font-size: 16px;
+  line-height: 1.9;
+  color: hsl(var(--foreground));
+}
+
+.sig-prose > * + * {
+  margin-top: 1.1em;
+}
+
+.sig-prose h1,
+.sig-prose h2,
+.sig-prose h3 {
+  font-family: 'Source Han Serif CN', 'Songti SC', 'SimSun', serif;
+  line-height: 1.4;
+  margin-top: 1.9em;
+}
+
+.sig-prose h1 {
+  font-size: 1.6rem;
+}
+
+.sig-prose h2 {
+  font-size: 1.3rem;
+}
+
+.sig-prose h3 {
+  font-size: 1.1rem;
+}
+
+.sig-prose a {
+  color: hsl(var(--primary));
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.sig-prose ul,
+.sig-prose ol {
+  padding-left: 1.4em;
+}
+
+.sig-prose ul {
+  list-style: disc;
+}
+
+.sig-prose ol {
+  list-style: decimal;
+}
+
+.sig-prose li + li {
+  margin-top: 0.35em;
+}
+
+.sig-prose blockquote {
+  border-left: 2px solid hsl(var(--sig-gold));
+  padding-left: 1em;
+  color: hsl(var(--muted-foreground));
+}
+
+.sig-prose code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9em;
+  background: hsl(var(--muted));
+  padding: 0.15em 0.35em;
+  border-radius: 2px;
+}
+
+.sig-prose pre {
+  background: hsl(var(--muted));
+  border: 1px solid hsl(var(--border));
+  padding: 1em;
+  overflow-x: auto;
+  border-radius: 2px;
+}
+
+.sig-prose pre code {
+  background: transparent;
+  padding: 0;
+}
+
+.sig-prose hr {
+  border-color: hsl(var(--border));
+}

@@ -1,0 +1,9 @@
+minimumReleaseAge: 1440
+minimumReleaseAgeExclude:
+  - miaoda-sc-plugin
+  - miaoda-react-devkit
+lockfileIncludeTarballUrl: false
+strictDepBuilds: false
+allowBuilds:
+  esbuild: set this to true or false
+trustLockfile: true

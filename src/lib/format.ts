@@ -33,6 +33,11 @@ export function validateUsername(value: string): string | null {
   return null;
 }
 
+/** 登录邮箱后缀：默认 miaoda.com，可用 VITE_AUTH_DOMAIN 覆盖 */
+export function authDomain(): string {
+  return import.meta.env.VITE_AUTH_DOMAIN?.trim() || 'miaoda.com';
+}
+
 /** 登录标识符：允许直接填完整邮箱（含 @），否则按用户名处理 */
 export function isEmailIdentifier(value: string): boolean {
   return value.includes('@');

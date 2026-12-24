@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { supabase } from '@/db/supabase';
 import type { AuthChangeEvent, Session, User } from '@supabase/supabase-js';
 import type { Profile } from '@/types/types';
+import { authDomain } from '@/lib/format';
 
 export async function getProfile(userId: string): Promise<Profile | null> {
   const { data, error } = await supabase
@@ -97,7 +98,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signInWithUsername = async (username: string, password: string) => {
     try {
-      const email = username.includes('@') ? username.trim() : `${username}@miaoda.com`;
+      const email = username.includes('@') ? username.trim() : `${username}@${authDomain()}`;
       const { data, error } = await supabase.auth.signInWithPassword({
         email,
         password,
@@ -119,7 +120,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signUpWithUsername = async (username: string, password: string) => {
     try {
-      const email = username.includes('@') ? username.trim() : `${username}@miaoda.com`;
+      const email = username.includes('@') ? username.trim() : `${username}@${authDomain()}`;
       const { error } = await supabase.auth.signUp({
         email,
         password,

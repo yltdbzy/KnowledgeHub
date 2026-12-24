@@ -26,6 +26,17 @@ const PRESETS: Record<Provider, { label: string; baseUrl: string; model: string;
   },
 };
 
+function compareVersions(left: string, right: string): number {
+  const a = left.split('.').map((part) => Number(part) || 0);
+  const b = right.split('.').map((part) => Number(part) || 0);
+  const length = Math.max(a.length, b.length);
+  for (let i = 0; i < length; i += 1) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff > 0 ? 1 : -1;
+  }
+  return 0;
+}
+
 const inputClass =
   'mt-1 w-full border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary';
 const labelClass = 'text-xs text-muted-foreground';
@@ -42,6 +53,38 @@ export default function SettingsPage() {
   const [topK, setTopK] = useState(String(current.topK || 5));
   const [status, setStatus] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
+  const [updateState, setUpdateState] = useState<string | null>(null);
+  const [latestUrl, setLatestUrl] = useState<string | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+
+  const checkUpdate = async () => {
+    setCheckingUpdate(true);
+    setUpdateState(null);
+    setLatestUrl(null);
+    try {
+      const response = await fetch('https://api.github.com/repos/yltdbzy/KnowledgeHub/releases/latest', {
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = (await response.json()) as { tag_name?: string; html_url?: string };
+      const latest = (data.tag_name ?? '').replace(/^v/, '');
+      if (!latest) throw new Error('未取到版本号');
+      const diff = compareVersions(latest, __APP_VERSION__);
+      if (diff > 0) {
+        setUpdateState('发现新版本 v' + latest);
+        setLatestUrl(data.html_url ?? null);
+      } else if (diff === 0) {
+        setUpdateState('已是最新版本（v' + __APP_VERSION__ + '）');
+      } else {
+        setUpdateState('本地 v' + __APP_VERSION__ + ' 比线上发布版 v' + latest + ' 更新（尚未发布）');
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setUpdateState('检查失败：' + message + '，可手动打开 GitHub Releases 页');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   const applyPreset = (next: Provider) => {
     setProvider(next);
@@ -182,6 +225,25 @@ export default function SettingsPage() {
               返回智能问答
             </Link>
           </p>
+
+          <div className="mt-8 border-t border-border pt-5">
+            <p className="sig-index text-foreground">版本</p>
+            <p className="mt-2 text-sm">当前 v{__APP_VERSION__}</p>
+            <button
+              type="button"
+              onClick={checkUpdate}
+              disabled={checkingUpdate}
+              className="mt-3 border border-border px-3 py-1.5 text-xs hover:border-primary disabled:opacity-50"
+            >
+              {checkingUpdate ? '检查中…' : '检查更新'}
+            </button>
+            {updateState ? <p className="mt-2 text-xs leading-6 text-muted-foreground">{updateState}</p> : null}
+            {latestUrl ? (
+              <a href={latestUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs text-primary underline-offset-4 hover:underline">
+                打开下载页
+              </a>
+            ) : null}
+          </div>
         </div>
       </div>
     </div>

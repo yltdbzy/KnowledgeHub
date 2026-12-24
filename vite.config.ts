@@ -3,8 +3,14 @@ import react from "@vitejs/plugin-react";
 import svgr from "vite-plugin-svgr";
 import { makeTagger } from "miaoda-sc-plugin";
 import path from "path";
+import { readFileSync } from "node:fs";
+
+const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string };
 
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+  },
   plugins: [
     makeTagger(),
     react(),

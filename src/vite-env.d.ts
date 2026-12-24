@@ -14,11 +14,16 @@ interface ImportMetaEnv {
   readonly VITE_AI_EMBEDDING_MODEL?: string;
   /** 单个问题携带的知识片段数量上限 */
   readonly VITE_AI_TOP_K?: string;
+  /** 登录邮箱后缀，默认 miaoda.com；换平台时只改这里 */
+  readonly VITE_AUTH_DOMAIN?: string;
 }
 
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+/** 构建时由 vite.config.ts 注入的版本号 */
+declare const __APP_VERSION__: string;
 
 /** 桌面壳（Electron）注入的运行时配置，来自本地 config.json */
 interface RuntimeAiConfig {

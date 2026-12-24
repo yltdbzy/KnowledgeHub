@@ -62,17 +62,36 @@ export default function SettingsPage() {
     setUpdateState(null);
     setLatestUrl(null);
     try {
-      const response = await fetch('https://api.github.com/repos/yltdbzy/KnowledgeHub/releases/latest', {
-        headers: { Accept: 'application/vnd.github+json' },
-      });
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      const data = (await response.json()) as { tag_name?: string; html_url?: string };
-      const latest = (data.tag_name ?? '').replace(/^v/, '');
+      // 优先用 GitHub API；未认证调用每小时只有 60 次配额，被限流（403）时退回 raw 上的 package.json
+      let latest = '';
+      let releaseUrl = 'https://github.com/yltdbzy/KnowledgeHub/releases/latest';
+      try {
+        const response = await fetch('https://api.github.com/repos/yltdbzy/KnowledgeHub/releases/latest', {
+          headers: { Accept: 'application/vnd.github+json' },
+        });
+        if (response.ok) {
+          const data = (await response.json()) as { tag_name?: string; html_url?: string };
+          latest = (data.tag_name ?? '').replace(/^v/, '');
+          if (data.html_url) releaseUrl = data.html_url;
+        }
+      } catch {
+        // 忽略，交给下面的兜底
+      }
+
+      if (!latest) {
+        const raw = await fetch('https://raw.githubusercontent.com/yltdbzy/KnowledgeHub/main/package.json', {
+          cache: 'no-store',
+        });
+        if (!raw.ok) throw new Error('HTTP ' + raw.status);
+        const manifest = (await raw.json()) as { version?: string };
+        latest = String(manifest.version ?? '');
+      }
+
       if (!latest) throw new Error('未取到版本号');
       const diff = compareVersions(latest, __APP_VERSION__);
       if (diff > 0) {
         setUpdateState('发现新版本 v' + latest);
-        setLatestUrl(data.html_url ?? null);
+        setLatestUrl(releaseUrl);
       } else if (diff === 0) {
         setUpdateState('已是最新版本（v' + __APP_VERSION__ + '）');
       } else {

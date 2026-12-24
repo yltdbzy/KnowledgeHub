@@ -25,6 +25,10 @@ const mineItems: NavItem[] = [
   { to: '/profile', label: '个人主页' },
 ];
 
+// 桌面客户端的窗口没有地址栏，配置页必须给一个可见入口
+const desktopItems: NavItem[] =
+  typeof window !== 'undefined' && window.khDesktop ? [{ to: '/settings', label: 'AI 配置' }] : [];
+
 function navClass(current: boolean): string {
   return current ? 'sig-nav is-current' : 'sig-nav';
 }
@@ -39,7 +43,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   const isLoggedIn = Boolean(user);
   const isActive = (path: string) =>
     location.pathname === path || (path !== '/' && location.pathname.startsWith(`${path}/`));
-  const mine = isAdmin ? [...mineItems, { to: '/admin', label: '管理员后台' }] : mineItems;
+  const mine = [
+    ...(isAdmin ? [...mineItems, { to: '/admin', label: '管理员后台' }] : mineItems),
+    ...desktopItems,
+  ];
 
   const handleLogout = async () => {
     await signOut();

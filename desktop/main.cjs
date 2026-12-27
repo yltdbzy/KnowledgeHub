@@ -79,6 +79,34 @@ ipcMain.handle('kh:save-config', (_event, config) => {
   }
 });
 
+// 渲染进程运行在本机静态服务器（http://127.0.0.1:<port>）上，直接请求外部大模型接口会被
+// 浏览器的跨域（CORS）策略拦截（智谱等接口不返回 Access-Control-Allow-Origin，报 Failed to fetch）。
+// 因此 AI 请求统一经下面的 IPC 交给主进程转发：Node 侧没有跨域限制。
+ipcMain.handle('kh:ai-request', async (_event, payload) => {
+  const url = String(payload?.url || '');
+  if (!/^https?:\/\//i.test(url)) {
+    return { ok: false, error: '接口地址需要以 http:// 或 https:// 开头' };
+  }
+  const timeoutMs = Number(payload?.timeoutMs) > 0 ? Number(payload.timeoutMs) : 60000;
+  try {
+    const response = await fetch(url, {
+      method: payload.method || 'POST',
+      headers: payload.headers && typeof payload.headers === 'object' ? payload.headers : {},
+      body: typeof payload.body === 'string' && payload.body ? payload.body : undefined,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const body = await response.text();
+    return { ok: true, status: response.status, body };
+  } catch (error) {
+    if (error && error.name === 'TimeoutError') {
+      return { ok: false, error: `请求超时（${Math.round(timeoutMs / 1000)} 秒）` };
+    }
+    const cause = error && error.cause && (error.cause.code || error.cause.message);
+    const message = error && error.message ? error.message : String(error);
+    return { ok: false, error: cause ? `${message}（${cause}）` : message };
+  }
+});
+
 async function createWindow() {
   const port = await startServer();
   mainWindow = new BrowserWindow({

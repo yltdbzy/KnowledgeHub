@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import PageMeta from '@/components/common/PageMeta';
-import { aiConfig } from '@/services/ai';
+import { aiConfig, testAiConnection } from '@/services/ai';
 
 type Provider = 'zhipu' | 'ollama' | 'custom';
 
@@ -117,19 +117,8 @@ export default function SettingsPage() {
     setTesting(true);
     setStatus(null);
     try {
-      const endpoint = baseUrl.replace(/\/$/, '') + '/chat/completions';
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
-        body: JSON.stringify({
-          model,
-          messages: [{ role: 'user', content: '用一句话确认你在正常工作' }],
-          max_tokens: 32,
-        }),
-      });
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      const payload = (await response.json()) as { choices?: { message?: { content?: string } }[] };
-      const text = payload.choices?.[0]?.message?.content ?? '';
+      // 走 aiFetch：桌面版经主进程转发（避开浏览器 CORS 拦截），网页版直接 fetch
+      const text = await testAiConnection({ baseUrl, apiKey, model });
       setStatus(text.trim() ? '连接成功：' + text.trim().slice(0, 60) : '连接成功，但模型返回为空，检查模型名或 max_tokens');
     } catch (error) {
       setStatus('连接失败：' + (error instanceof Error ? error.message : String(error)));

@@ -34,10 +34,27 @@ interface RuntimeAiConfig {
   topK?: number;
 }
 
+interface KhDesktopAiRequest {
+  url: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  timeoutMs?: number;
+}
+
+interface KhDesktopAiResult {
+  ok: boolean;
+  status?: number;
+  body?: string;
+  error?: string;
+}
+
 interface KhDesktopBridge {
   isDesktop: boolean;
   configPath: string;
   saveConfig(config: { ai: RuntimeAiConfig }): Promise<{ ok: boolean; path?: string }>;
+  /** 经主进程转发 AI 请求，绕开浏览器跨域限制 */
+  aiRequest(payload: KhDesktopAiRequest): Promise<KhDesktopAiResult>;
 }
 
 interface Window {

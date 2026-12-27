@@ -27,4 +27,6 @@ contextBridge.exposeInMainWorld('khDesktop', {
   isDesktop: true,
   configPath,
   saveConfig: (config) => ipcRenderer.invoke('kh:save-config', config),
+  // AI 请求交给主进程发（Node 侧无跨域限制），解决页面直连大模型接口被 CORS 拦截
+  aiRequest: (payload) => ipcRenderer.invoke('kh:ai-request', payload),
 });

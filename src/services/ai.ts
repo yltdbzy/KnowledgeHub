@@ -159,8 +159,73 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = REQU
   }
 }
 
+interface AiFetchInit {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+}
+
+interface AiFetchResult {
+  ok: boolean;
+  status: number;
+  json(): Promise<unknown>;
+}
+
+/**
+ * 统一的 AI 请求出口：
+ * - 桌面版：交给 Electron 主进程转发。页面跑在 http://127.0.0.1:<port> 上，
+ *   直连智谱等接口会被浏览器跨域（CORS）拦截并报 Failed to fetch，主进程（Node）没有这个限制；
+ * - 网页版：保持原来的 fetch。
+ */
+async function aiFetch(url: string, init: AiFetchInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<AiFetchResult> {
+  const desktop = typeof window === 'undefined' ? undefined : window.khDesktop;
+  if (desktop && typeof desktop.aiRequest === 'function') {
+    const result = await desktop.aiRequest({
+      url,
+      method: init.method ?? 'POST',
+      headers: init.headers ?? {},
+      body: init.body ?? '',
+      timeoutMs,
+    });
+    if (!result.ok) throw new Error(result.error || '网络请求失败');
+    const status = result.status ?? 0;
+    const text = result.body ?? '';
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => {
+        try {
+          return JSON.parse(text) as unknown;
+        } catch {
+          throw new Error('返回内容不是合法 JSON');
+        }
+      },
+    };
+  }
+
+  const response = await fetchWithTimeout(url, { ...init, method: init.method ?? 'POST' }, timeoutMs);
+  return { ok: response.ok, status: response.status, json: () => response.json() };
+}
+
+/** 「测试连接」用：发一句最短的确认，返回模型回复文本（设置页与生成回答共用同一出口） */
+export async function testAiConnection(input: { baseUrl: string; apiKey: string; model: string }): Promise<string> {
+  const endpoint = input.baseUrl.replace(/\/$/, '') + '/chat/completions';
+  const response = await aiFetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + input.apiKey },
+    body: JSON.stringify({
+      model: input.model,
+      messages: [{ role: 'user', content: '用一句话确认你在正常工作' }],
+      max_tokens: 32,
+    }),
+  });
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  const payload = (await response.json()) as { choices?: { message?: { content?: string } }[] };
+  return payload.choices?.[0]?.message?.content ?? '';
+}
+
 async function callChat(messages: { role: 'system' | 'user'; content: string }[], config: AiConfig): Promise<string> {
-  const response = await fetchWithTimeout(`${config.baseUrl}/chat/completions`, {
+  const response = await aiFetch(`${config.baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -179,7 +244,7 @@ async function callChat(messages: { role: 'system' | 'user'; content: string }[]
 }
 
 async function callEmbeddings(inputs: string[], config: AiConfig): Promise<number[][]> {
-  const response = await fetchWithTimeout(`${config.baseUrl}/embeddings`, {
+  const response = await aiFetch(`${config.baseUrl}/embeddings`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

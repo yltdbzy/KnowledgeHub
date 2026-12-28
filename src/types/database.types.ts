@@ -258,8 +258,9 @@ export type Database = {
           created_at: string
           id: string
           is_hidden: boolean
+          is_ai: boolean
           parent_id: string | null
-          user_id: string
+          user_id: string | null
         }
         ComputedFields: never
         Insert: {
@@ -269,6 +270,7 @@ export type Database = {
           created_at?: string
           id?: string
           is_hidden?: boolean
+          is_ai?: boolean
           parent_id?: string | null
           user_id?: string
         }
@@ -279,6 +281,7 @@ export type Database = {
           created_at?: string
           id?: string
           is_hidden?: boolean
+          is_ai?: boolean
           parent_id?: string | null
           user_id?: string
         }
@@ -568,6 +571,10 @@ export type Database = {
       }
     }
     Functions: {
+      post_ai_comment: {
+        Args: { p_article_id: string; p_content: string }
+        Returns: string
+      }
       admin_set_article_removed: {
         Args: { p_article_id: string; p_removed: boolean }
         Returns: undefined

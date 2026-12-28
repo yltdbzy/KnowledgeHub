@@ -306,6 +306,58 @@ function retrievalExcerpt(ranked: RankedDoc[], question: string): string {
  * 知识问答：先检索，再按配置决定是否调用大模型。
  * 没有检索结果时直接返回“未检索到”，不调用模型，避免无依据编造。
  */
+export interface ArticleReviewInput {
+  title: string;
+  summary?: string;
+  content: string;
+}
+
+/**
+ * 生成一段「读者视角」的点评，用于文章发布后自动留言。
+ * 配了大模型就用模型；没配或调用失败时退回可复现的规则版，保证功能始终可用。
+ */
+export async function generateArticleReview(input: ArticleReviewInput): Promise<string> {
+  const config = aiConfig();
+  const plain = stripMarkdown(input.content || '');
+  const chars = plain.replace(/\s/g, '').length;
+  const headings = (input.content.match(/^#{1,3}\s+/gm) ?? []).length;
+  const paragraphs = plain.split(/\n{2,}/).filter((item) => item.trim()).length;
+  const minutes = Math.max(1, Math.round(chars / 400));
+
+  const fallback = [
+    '读完《' + input.title + '》：约 ' + chars + ' 字、' + paragraphs + ' 个段落' + (headings ? '、' + headings + ' 个小标题' : '') + '，预计阅读 ' + minutes + ' 分钟。',
+    headings ? '结构上用了小标题，扫读起来比较顺。' : '目前是连续段落，加两三个小标题会更好扫读。',
+    chars < 300 ? '篇幅偏短，如果能补一个具体例子会更站得住。' : '篇幅适中，观点与素材的比例还不错。',
+  ].join('');
+
+  if (!isLlmConfigured(config)) {
+    return (fallback + '（基础点评：未配置大模型）').slice(0, 480);
+  }
+
+  try {
+    const excerpt = plain.slice(0, 3500);
+    const answer = await callChat(
+      [
+        {
+          role: 'system',
+          content:
+            '你是一位挑剔但友善的读者。读完文章后写一段 200 字以内的中文点评，包含三部分：一句话概括文章讲了什么、一个具体的亮点、一条可执行的改进建议。不要空泛夸奖，不要用列表符号。',
+        },
+        {
+          role: 'user',
+          content: '标题：' + input.title + '\n摘要：' + (input.summary || '（无）') + '\n正文：\n' + excerpt,
+        },
+      ],
+      config,
+    );
+    const trimmed = answer.trim();
+    return (trimmed || fallback).slice(0, 480);
+  } catch (error) {
+    console.warn('AI 点评生成失败，退回规则版：', error);
+    return (fallback + '（模型调用失败，已退回基础点评）').slice(0, 480);
+  }
+}
+
 export async function askKnowledge(question: string, options: { topK?: number } = {}): Promise<AiAnswer> {
   const config = aiConfig();
   const topK = options.topK ?? config.topK;

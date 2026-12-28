@@ -152,7 +152,7 @@ export interface ArticleInput {
   cover_url?: string | null;
 }
 
-import { invalidateCorpusCache } from './ai';
+import { generateArticleReview, invalidateCorpusCache } from './ai';
 
 export async function createArticle(input: ArticleInput): Promise<string> {
   invalidateCorpusCache();
@@ -169,6 +169,8 @@ export async function createArticle(input: ArticleInput): Promise<string> {
 
   const { error } = await supabase.from('articles').insert(payload);
   if (error) throw error;
+
+  if (input.status === 'published') void requestAiReview(id, input);
   return id;
 }
 
@@ -185,6 +187,8 @@ export async function updateArticle(id: string, input: ArticleInput): Promise<vo
 
   const { error } = await supabase.from('articles').update(payload).eq('id', id);
   if (error) throw error;
+
+  if (input.status === 'published') void requestAiReview(id, input);
 }
 
 export async function deleteArticle(id: string): Promise<void> {
@@ -309,6 +313,31 @@ export async function addComment(articleId: string, content: string, parentId?: 
   if (parentId) payload.parent_id = parentId;
   const { error } = await supabase.from('comments').insert(payload);
   if (error) throw error;
+}
+
+/** 以机器人身份给文章留一条 AI 点评（同一篇文章只会有一条） */
+export async function postAiComment(articleId: string, content: string): Promise<string | null> {
+  const { data, error } = await supabase.rpc('post_ai_comment', {
+    p_article_id: articleId,
+    p_content: content,
+  });
+  if (error) throw error;
+  return (data as string | null) ?? null;
+}
+
+/** 发布成功后异步点评，失败不影响主流程 */
+async function requestAiReview(articleId: string, input: ArticleInput): Promise<void> {
+  try {
+    const review = await generateArticleReview({
+      title: input.title,
+      summary: input.summary,
+      content: input.content,
+    });
+    if (!review) return;
+    await postAiComment(articleId, review);
+  } catch (error) {
+    console.warn('AI 点评写入失败：', error);
+  }
 }
 
 export async function listFavorites(userId: string, page = 1): Promise<Paged<ArticleListItem>> {

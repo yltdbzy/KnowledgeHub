@@ -559,6 +559,7 @@ export default function ArticleDetailPage() {
               <li key={comment.id} className="py-5">
                 <div className="flex flex-wrap items-baseline gap-3 text-xs text-muted-foreground">
                   <span className="text-sm text-foreground">{comment.author_name || '读者'}</span>
+                  {comment.is_ai ? <span className="sig-chip">AI 点评</span> : null}
                   <span className="sig-index">{formatDateTime(comment.created_at)}</span>
                 </div>
                 <p className="mt-2 whitespace-pre-wrap text-sm leading-7">{comment.content}</p>
@@ -592,6 +593,7 @@ export default function ArticleDetailPage() {
                       <li key={child.id}>
                         <div className="flex flex-wrap items-baseline gap-3 text-xs text-muted-foreground">
                           <span className="text-sm text-foreground">{child.author_name || '读者'}</span>
+                          {child.is_ai ? <span className="sig-chip">AI 点评</span> : null}
                           <span className="sig-index">{formatDateTime(child.created_at)}</span>
                           <span>回复 {comment.author_name || '读者'}</span>
                         </div>

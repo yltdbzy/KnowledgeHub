@@ -22,6 +22,8 @@ export function sanitizeCitations(answer: string, sourceCount: number): Citation
       return '';
     })
     .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/ +([，。；：！？、）》])/g, '$1')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 

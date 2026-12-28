@@ -139,7 +139,7 @@ begin
   returning calls into v_calls;
 
   if v_calls > v_limit then
-    raise exception 'daily ai quota exceeded' using errcode = 'P0001' using hint = 'limit=' || v_limit;
+    raise exception 'daily ai quota exceeded' using errcode = 'P0001', hint = 'limit=' || v_limit;
   end if;
 
   return jsonb_build_object('calls', v_calls, 'limit', v_limit, 'remaining', greatest(v_limit - v_calls, 0));

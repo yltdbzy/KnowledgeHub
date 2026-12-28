@@ -9,6 +9,7 @@
     "typecheck": "tsc -p tsconfig.check.json --noEmit",
     "test": "vitest run --config vitest.node.config.ts",
     "lint": "devkit-lint",
+    "pack:zip": "python scripts/package-zip.py",
     "app:dev": "vite build && npm --prefix desktop install --no-audit --no-fund && npm --prefix desktop run start",
     "app:build": "node scripts/preflight.mjs && vite build && node scripts/postbuild-check.mjs --strict && npm --prefix desktop install --no-audit --no-fund && npm --prefix desktop run dist"
   },

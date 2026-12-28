@@ -23,8 +23,12 @@
 7. `20261223132452_fix_guest_view_uid.sql`
 8. `20261224100000_roadmap_phase2_to_8.sql` ← 评论回复 / 举报 / 操作日志 / 封面 / 统计 / covers 存储桶
 9. `20261224120000_article_revisions.sql` ← 文章版本历史、自动留档触发器、回滚函数
+10. `20261224160000_allow_cover_url.sql` ← 修复封面被守卫触发器重置
+11. `20261228100000_ai_review_comment.sql` ← AI 点评（is_ai、user_id 可空、post_ai_comment）
+12. `20261228120000_ai_review_ops.sql` ← 点评开关、删除函数、AI 配额、统计口径
+13. `20261228140000_acceptance_fixes.sql` ← 验收修复（字段白名单、AI 唯一索引、禁用账号阻断、标签事务）
 
-已存在旧库时按顺序补执行第 8、9 个脚本（已执行过第 8 个的只执行第 9 个）。执行前建议先在测试项目验证一遍。
+已存在旧库时按顺序补齐**尚未执行**的脚本即可（全部幂等，重复执行无副作用）。执行前建议先在测试项目验证一遍。
 
 > `database/init.sql` 是把上述脚本按顺序拼接成的单一文件，可在全新 PostgreSQL 上一次执行；
 > 它由迁移文件生成，改动请始终落在 `supabase/migrations/`。
@@ -115,8 +119,10 @@ pg_restore --clean --no-owner -d "postgresql://postgres:<password>@db.<project-r
 建议用 cron 每天 03:00 备份并保留 14 天：
 
 ```cron
-0 3 * * * /opt/knowledgehub/scripts/backup.sh >> /var/log/knowledgehub-backup.log 2>&1
+0 3 * * * SUPABASE_DB_URL='postgresql://...' BACKUP_DIR=/opt/knowledgehub/backups /opt/knowledgehub/scripts/backup.sh >> /var/log/knowledgehub-backup.log 2>&1
 ```
+
+`scripts/backup.sh` 已随仓库提供：检查 `pg_dump` 是否可用、生成带日期的自定义格式备份、校验非空、权限 600、默认保留 14 天，并打印恢复演练命令。
 
 > 备份文件包含用户数据，权限设为 600，并异地保存一份。
 

@@ -586,6 +586,10 @@ export type Database = {
         Args: { p_limit?: number }
         Returns: Json
       }
+      replace_article_tags: {
+        Args: { p_article_id: string; p_tag_ids: string[] }
+        Returns: undefined
+      }
       admin_set_article_removed: {
         Args: { p_article_id: string; p_removed: boolean }
         Returns: undefined

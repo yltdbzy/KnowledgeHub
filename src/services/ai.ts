@@ -339,13 +339,17 @@ async function callChat(messages: { role: 'system' | 'user'; content: string }[]
 }
 
 async function callEmbeddings(inputs: string[], config: AiConfig): Promise<number[][]> {
-  const response = await aiFetch(`${config.baseUrl}/embeddings`, {
+  const viaProxy = Boolean(config.proxyUrl);
+  const endpoint = viaProxy ? config.proxyUrl : `${config.baseUrl}/embeddings`;
+  const response = await aiFetch(endpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.apiKey}`,
+      Authorization: viaProxy ? await proxyAuthorization() : `Bearer ${config.apiKey}`,
     },
-    body: JSON.stringify({ model: config.embeddingModel, input: inputs }),
+    body: viaProxy
+      ? JSON.stringify({ kind: 'embeddings', input: inputs })
+      : JSON.stringify({ model: config.embeddingModel, input: inputs }),
   });
   if (!response.ok) throw new Error(`向量服务返回 ${response.status}`);
   const payload = (await response.json()) as { data?: { embedding: number[] }[] };

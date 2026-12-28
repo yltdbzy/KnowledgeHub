@@ -197,14 +197,26 @@ export async function deleteArticle(id: string): Promise<void> {
   if (error) throw error;
 }
 
+/** 标签整体替换交给数据库函数在一个事务里完成，避免「先删后插失败」把标签清空 */
 export async function setArticleTags(articleId: string, tagIds: string[]): Promise<void> {
-  const { error: deleteError } = await supabase.from('article_tags').delete().eq('article_id', articleId);
-  if (deleteError) throw deleteError;
-  if (!tagIds.length) return;
-  const { error } = await supabase
-    .from('article_tags')
-    .insert(tagIds.map((tagId) => ({ article_id: articleId, tag_id: tagId })));
-  if (error) throw error;
+  const { error } = await supabase.rpc('replace_article_tags', {
+    p_article_id: articleId,
+    p_tag_ids: tagIds,
+  });
+  if (!error) return;
+
+  // 迁移未执行时退回原逻辑，保证旧库仍可用
+  if (/function .*replace_article_tags|does not exist/i.test(error.message)) {
+    const { error: deleteError } = await supabase.from('article_tags').delete().eq('article_id', articleId);
+    if (deleteError) throw deleteError;
+    if (!tagIds.length) return;
+    const { error: insertError } = await supabase
+      .from('article_tags')
+      .insert(tagIds.map((tagId) => ({ article_id: articleId, tag_id: tagId })));
+    if (insertError) throw insertError;
+    return;
+  }
+  throw error;
 }
 
 export async function createTag(name: string): Promise<string> {

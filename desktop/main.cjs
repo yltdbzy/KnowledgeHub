@@ -34,7 +34,8 @@ function startServer() {
       const pathname = decodeURIComponent((req.url || '/').split('?')[0]);
       const candidate = path.join(DIST, pathname === '/' ? 'index.html' : pathname);
 
-      if (!candidate.startsWith(DIST)) {
+      const relativeToDist = path.relative(DIST, candidate);
+      if (relativeToDist.startsWith('..') || path.isAbsolute(relativeToDist)) {
         res.statusCode = 403;
         res.end('Forbidden');
         return;

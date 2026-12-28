@@ -7,17 +7,31 @@ import { formatDateTime } from '@/lib/format';
 import { getMyNotifications } from '@/services/api';
 import type { NotificationItem } from '@/types/types';
 
-const SEEN_KEY = 'knowledgehub:notifications:seen-at';
+const SEEN_KEY_PREFIX = 'knowledgehub:notifications:seen-at';
+
+/** 已读时间按账号隔离：同一浏览器切换账号互不影响 */
+function seenKey(userId?: string | null): string {
+  return `${SEEN_KEY_PREFIX}:${userId ?? 'guest'}`;
+}
 
 export default function NotificationsPage() {
   const { user } = useAuth();
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [seenAt, setSeenAt] = useState<string>(() => {
-    if (typeof window === 'undefined') return '';
-    return window.localStorage.getItem(SEEN_KEY) ?? '';
-  });
+  const [seenAt, setSeenAt] = useState<string>('');
+
+  useEffect(() => {
+    if (!user) {
+      setSeenAt('');
+      return;
+    }
+    try {
+      setSeenAt(window.localStorage.getItem(seenKey(user.id)) ?? '');
+    } catch {
+      setSeenAt('');
+    }
+  }, [user?.id]);
 
   useEffect(() => {
     if (!user) return;
@@ -49,7 +63,7 @@ export default function NotificationsPage() {
 
   const markSeen = () => {
     const now = new Date().toISOString();
-    window.localStorage.setItem(SEEN_KEY, now);
+    window.localStorage.setItem(seenKey(user?.id), now);
     setSeenAt(now);
   };
 

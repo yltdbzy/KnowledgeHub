@@ -28,6 +28,9 @@ Thumbs.db
 coverage
 test-results
 
+# 验收截图（本地证据，不进仓库）
+shots/
+
 # Platform-local state
 supabase/.temp
 

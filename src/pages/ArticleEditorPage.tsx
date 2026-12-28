@@ -3,6 +3,14 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/db/supabase';
+import {
+  clearDraft,
+  hasDraftContent,
+  readDraft,
+  serializeSnapshot,
+  writeDraft,
+  type EditorDraft,
+} from '@/lib/editor-draft';
 import { plainSummary, renderMarkdown } from '@/lib/markdown';
 import { suggestSummary, suggestTags, suggestTitle } from '@/services/ai';
 import {
@@ -45,6 +53,9 @@ export default function ArticleEditorPage() {
   const [uploading, setUploading] = useState(false);
   const [aiTask, setAiTask] = useState<AiTask>(null);
   const [titleSuggestions, setTitleSuggestions] = useState<string[]>([]);
+  const [restoreCandidate, setRestoreCandidate] = useState<EditorDraft | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const baselineRef = useRef('');
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -76,6 +87,29 @@ export default function ArticleEditorPage() {
           setCategoryId(article.category_id ?? '');
           setCoverUrl(article.cover_url ?? '');
           setTagIds(articleTagIds);
+
+          baselineRef.current = serializeSnapshot({
+            title: article.title,
+            summary: article.summary,
+            content: article.content,
+            categoryId: article.category_id ?? '',
+            coverUrl: article.cover_url ?? '',
+            tagIds: articleTagIds,
+          });
+          const localDraft = readDraft(id, window.localStorage);
+          setRestoreCandidate(hasDraftContent(localDraft) ? localDraft : null);
+        } else {
+          const initialTitle = searchParams.get('title') ?? '';
+          baselineRef.current = serializeSnapshot({
+            title: initialTitle,
+            summary: '',
+            content: '',
+            categoryId: '',
+            coverUrl: '',
+            tagIds: [],
+          });
+          const localDraft = readDraft(null, window.localStorage);
+          setRestoreCandidate(hasDraftContent(localDraft) ? localDraft : null);
         }
       })
       .catch((error) => {
@@ -93,6 +127,30 @@ export default function ArticleEditorPage() {
   }, [id, navigate]);
 
   const previewHtml = useMemo(() => renderMarkdown(content), [content]);
+
+  // 本地自动保存：停笔 800ms 后写一份草稿，崩溃/误关窗口后还能恢复；同时维护「是否有未保存改动」
+  useEffect(() => {
+    if (loading || loadError) return;
+    const snapshot = serializeSnapshot({ title, summary, content, categoryId, coverUrl, tagIds });
+    setDirty(snapshot !== baselineRef.current);
+
+    const timer = window.setTimeout(() => {
+      if (!title.trim() && !summary.trim() && !content.trim()) return;
+      writeDraft(id, { title, summary, content, categoryId, coverUrl, tagIds }, window.localStorage);
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [title, summary, content, categoryId, coverUrl, tagIds, loading, loadError, id]);
+
+  // 有未保存改动时，关闭窗口/刷新前让浏览器拦一下
+  useEffect(() => {
+    if (!dirty) return;
+    const handler = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [dirty]);
 
   const toggleTag = (tagId: string) => {
     setTagIds((current) => (current.includes(tagId) ? current.filter((item) => item !== tagId) : [...current, tagId]));
@@ -198,6 +256,25 @@ export default function ArticleEditorPage() {
     }
   };
 
+  const applyRestore = () => {
+    if (!restoreCandidate) return;
+    setTitle(restoreCandidate.title);
+    setSummary(restoreCandidate.summary);
+    setContent(restoreCandidate.content);
+    setCategoryId(restoreCandidate.categoryId);
+    setCoverUrl(restoreCandidate.coverUrl);
+    setTagIds(restoreCandidate.tagIds);
+    setRestoreCandidate(null);
+    toast.success('已恢复本地草稿，记得保存或发布');
+  };
+
+  const dismissRestore = () => {
+    clearDraft(id, window.localStorage);
+    clearDraft(null, window.localStorage);
+    setRestoreCandidate(null);
+    toast.message('已丢弃本地草稿');
+  };
+
   const save = async (status: 'draft' | 'published') => {
     if (!user) return;
     if (!title.trim()) {
@@ -227,6 +304,20 @@ export default function ArticleEditorPage() {
         articleId = await createArticle(payload);
       }
       if (articleId) await setArticleTags(articleId, tagIds);
+
+      // 保存成功后清掉本地草稿，避免下次打开时误提示「恢复到旧版本」
+      clearDraft(id, window.localStorage);
+      clearDraft(null, window.localStorage);
+      baselineRef.current = serializeSnapshot({
+        title: title.trim(),
+        summary,
+        content,
+        categoryId,
+        coverUrl,
+        tagIds,
+      });
+      setDirty(false);
+      setRestoreCandidate(null);
 
       toast.success(status === 'draft' ? '草稿已保存' : '文章已发布');
       navigate(status === 'draft' ? '/profile' : `/articles/${articleId}`, { replace: true });
@@ -269,6 +360,22 @@ export default function ArticleEditorPage() {
 
   return (
     <div className="px-6 py-10 md:px-14 md:py-14">
+      {restoreCandidate ? (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border border-primary/40 bg-secondary px-4 py-3 text-sm">
+          <span>
+            发现一份 {Math.max(1, Math.round((Date.now() - restoreCandidate.savedAt) / 60000))} 分钟前的本地草稿（没有保存到云端），要恢复吗？
+          </span>
+          <div className="flex shrink-0 gap-2">
+            <button type="button" onClick={applyRestore} className="sig-btn sig-btn-primary">
+              恢复草稿
+            </button>
+            <button type="button" onClick={dismissRestore} className="sig-btn sig-btn-ghost">
+              丢弃
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
         <div className="min-w-0">
           <p className="sig-index">{isEditing ? 'EDIT NOTE' : 'NEW NOTE'}</p>
@@ -278,7 +385,13 @@ export default function ArticleEditorPage() {
         </div>
         {/* 小屏上标题与操作按钮并排会挤，按钮改为整行右对齐并允许换行 */}
         <div className="flex w-full shrink-0 flex-wrap items-center justify-end gap-2 md:w-auto md:gap-3">
-          <Link to={id ? `/articles/${id}` : '/articles'} className="sig-btn sig-btn-ghost">
+          <Link
+            to={id ? `/articles/${id}` : '/articles'}
+            className="sig-btn sig-btn-ghost"
+            onClick={(event) => {
+              if (dirty && !window.confirm('有未保存的修改，确定离开？')) event.preventDefault();
+            }}
+          >
             取消
           </Link>
           <button

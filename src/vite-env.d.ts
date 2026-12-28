@@ -14,6 +14,8 @@ interface ImportMetaEnv {
   readonly VITE_AI_EMBEDDING_MODEL?: string;
   /** 单个问题携带的知识片段数量上限 */
   readonly VITE_AI_TOP_K?: string;
+  /** 检索语料上限（篇），默认 400，夹在 50–1000 */
+  readonly VITE_AI_CORPUS_LIMIT?: string;
   /** Edge Function 代理地址；配置后浏览器不再持有模型 key，由服务端校验登录态与日配额 */
   readonly VITE_AI_PROXY_URL?: string;
   /** Cloudflare Turnstile site key；配置后注册需要人机验证 */

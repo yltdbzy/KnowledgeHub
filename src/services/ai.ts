@@ -1,4 +1,5 @@
 import { supabase } from '@/db/supabase';
+import { sanitizeCitations } from '@/lib/ai-answer';
 import { buildReviewDigest } from '@/lib/review';
 import {
   cosine,
@@ -109,7 +110,9 @@ export function isLlmConfigured(config: AiConfig = aiConfig()): boolean {
 // 这样文章多了也不会每次提问都全量拉全站正文，首问耗时只和候选数量有关。
 const CORPUS_TTL_MS = 5 * 60 * 1000;
 const BODY_TTL_MS = 10 * 60 * 1000;
-const META_LIMIT = 400;
+// 语料上限可通过 VITE_AI_CORPUS_LIMIT 调整，默认 400 篇，夹在 50–1000 之间
+const META_LIMIT = Math.min(Math.max(Number(import.meta.env.VITE_AI_CORPUS_LIMIT) || 400, 50), 1000);
+export const CORPUS_LIMIT = META_LIMIT;
 const CANDIDATE_LIMIT = 36;
 
 interface CorpusMeta {
@@ -519,11 +522,17 @@ export async function askKnowledge(question: string, options: { topK?: number } 
       ],
       config,
     );
+    // 引用编号逐个核对：越界的直接删掉，避免点开来源对不上
+    const checked = sanitizeCitations(answer, sources.length);
+    const noticeParts = [`回答基于检索到的 ${ranked.length} 篇资料，由 ${config.model} 生成，请以原文为准。`];
+    if (checked.removed) noticeParts.push(`已移除 ${checked.removed} 处不存在的引用编号。`);
+    if (!checked.valid) noticeParts.push('模型没有标注引用编号，请对照下方来源自行核对。');
+
     return {
       mode: 'llm',
-      answer,
+      answer: checked.text,
       sources,
-      notice: `回答基于检索到的 ${ranked.length} 篇资料，由 ${config.model} 生成，请以原文为准。`,
+      notice: noticeParts.join(''),
     };
   } catch (error) {
     console.error('大模型调用失败:', error);

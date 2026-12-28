@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import PageMeta from '@/components/common/PageMeta';
 import { formatDate } from '@/lib/format';
+import { CORPUS_LIMIT } from '@/services/ai';
 import { aiConfig, aiConfigSource, askKnowledge, isLlmConfigured, type AiAnswer, type AiSource } from '@/services/ai';
 import { getPlatformOverview } from '@/services/api';
 import type { PlatformOverview } from '@/types/types';
@@ -203,7 +204,9 @@ export default function AiAssistantPage() {
 
           <div className="border border-border bg-muted p-5 text-xs leading-6 text-muted-foreground">
             <p className="text-foreground">检索与权限</p>
-            <p className="mt-2">检索范围是已发布且未下架的文章，草稿不会被任何问答引用。</p>
+            <p className="mt-2">
+              检索范围是已发布且未下架的文章（最多 {CORPUS_LIMIT} 篇，可用 VITE_AI_CORPUS_LIMIT 调整），草稿不会被任何问答引用。
+            </p>
             <p className="mt-2">配置 VITE_AI_BASE_URL、VITE_AI_API_KEY、VITE_AI_MODEL 后启用生成式回答；不配置也能用检索。</p>
             <p className="mt-2">AI 摘要、标题与标签建议在编辑页右侧，同样按配置决定是否调用模型。</p>
           </div>

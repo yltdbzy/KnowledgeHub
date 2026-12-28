@@ -63,6 +63,7 @@ export default function ArticleDetailPage() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [aiPending, setAiPending] = useState(false);
   const [removingAi, setRemovingAi] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [replyTo, setReplyTo] = useState<{ id: string; name: string } | null>(null);
   const [replyDraft, setReplyDraft] = useState('');
@@ -130,6 +131,7 @@ export default function ArticleDetailPage() {
       .catch((error) => {
         console.error('加载文章失败:', error);
         toast.error('文章加载失败');
+        if (active) setLoadError(error instanceof Error ? error.message : '未知错误');
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -418,6 +420,26 @@ export default function ArticleDetailPage() {
       <div className="px-6 py-16 md:px-14">
         <div className="h-10 w-2/3 animate-pulse bg-muted" />
         <div className="mt-6 h-64 animate-pulse bg-muted" />
+      </div>
+    );
+  }
+
+  // 加载失败与「文章不存在」分开呈现：前者可以重试，后者只能返回列表
+  if (!article && loadError) {
+    return (
+      <div className="px-6 py-20 text-center md:px-14">
+        <p className="sig-index">LOAD FAILED</p>
+        <h1 className="sig-serif mt-3 text-2xl">文章加载失败</h1>
+        <p className="mt-3 text-sm text-muted-foreground">可能是网络波动或数据库暂时不可用，不代表文章被删除。</p>
+        <p className="mt-1 break-all text-xs text-muted-foreground">{loadError}</p>
+        <div className="mt-6 flex justify-center gap-3">
+          <button type="button" onClick={() => window.location.reload()} className="sig-btn sig-btn-primary">
+            重新加载
+          </button>
+          <Link to="/articles" className="sig-btn sig-btn-ghost">
+            返回列表
+          </Link>
+        </div>
       </div>
     );
   }
@@ -861,15 +883,17 @@ export default function ArticleDetailPage() {
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent className="max-w-[calc(100%-2rem)] md:max-w-lg">
           <AlertDialogHeader>
-            <AlertDialogTitle className="sig-serif">删除这篇文章？</AlertDialogTitle>
-            <AlertDialogDescription>
-              删除后正文、评论、点赞与收藏记录都会一并消失，无法恢复。
+            <AlertDialogTitle className="sig-serif">永久删除这篇文章？</AlertDialogTitle>
+            <AlertDialogDescription className="space-y-2">
+              <span className="block">正文、评论、点赞、收藏、标签关联与历史版本会一并删除，立即生效。</span>
+              <span className="block font-medium text-foreground">没有回收站，删除后无法恢复。</span>
+              <span className="block">想留底的话，先取消，用详情页底部的「导出 Markdown」存一份。</span>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>取消</AlertDialogCancel>
             <AlertDialogAction onClick={handleDelete} className="bg-destructive text-destructive-foreground">
-              确认删除
+              永久删除
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -41,6 +41,7 @@ export default function ArticleEditorPage() {
   const [mode, setMode] = useState<EditorMode>('write');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<'draft' | 'published' | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [aiTask, setAiTask] = useState<AiTask>(null);
   const [titleSuggestions, setTitleSuggestions] = useState<string[]>([]);
@@ -80,6 +81,7 @@ export default function ArticleEditorPage() {
       .catch((error) => {
         console.error('加载编辑器数据失败:', error);
         toast.error('编辑器数据加载失败');
+        if (active) setLoadError(error instanceof Error ? error.message : '未知错误');
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -242,6 +244,25 @@ export default function ArticleEditorPage() {
       <div className="px-6 py-16 md:px-14">
         <div className="h-10 w-1/2 animate-pulse bg-muted" />
         <div className="mt-6 h-80 animate-pulse bg-muted" />
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="px-6 py-20 text-center md:px-14">
+        <p className="sig-index">LOAD FAILED</p>
+        <h1 className="sig-serif mt-3 text-2xl">编辑器数据加载失败</h1>
+        <p className="mt-3 text-sm text-muted-foreground">分类、标签或文章内容没取到，先不要输入，避免覆盖原有内容。</p>
+        <p className="mt-1 break-all text-xs text-muted-foreground">{loadError}</p>
+        <div className="mt-6 flex justify-center gap-3">
+          <button type="button" onClick={() => window.location.reload()} className="sig-btn sig-btn-primary">
+            重新加载
+          </button>
+          <Link to="/articles" className="sig-btn sig-btn-ghost">
+            返回列表
+          </Link>
+        </div>
       </div>
     );
   }

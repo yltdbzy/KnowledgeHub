@@ -1,6 +1,6 @@
 -- KnowledgeHub 数据库初始化脚本
 -- 由 scripts/build-init-sql.sh 从 supabase/migrations/*.sql 生成，请勿手工编辑
--- 生成时间：2026-12-28T11:56:42Z
+-- 生成时间：2026-12-28T12:08:51Z
 
 -- =========================================================================
 -- 来源：supabase/migrations/20261223130251_init_knowledgehub.sql
@@ -1971,4 +1971,18 @@ $$;
 
 revoke all on function public.replace_article_tags(uuid, uuid[]) from public, anon;
 grant execute on function public.replace_article_tags(uuid, uuid[]) to authenticated;
+
+-- =========================================================================
+-- 来源：supabase/migrations/20261228160000_search_indexes.sql
+-- =========================================================================
+-- DB-07：文章检索的 ILIKE 前缀扫描改为 trigram GIN 索引
+-- 只覆盖标题与摘要（正文全文索引需要中文分词，另行规划）；幂等
+
+create extension if not exists pg_trgm;
+
+create index if not exists articles_title_trgm_idx
+  on public.articles using gin (title gin_trgm_ops);
+
+create index if not exists articles_summary_trgm_idx
+  on public.articles using gin (summary gin_trgm_ops);
 

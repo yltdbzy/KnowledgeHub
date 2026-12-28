@@ -37,7 +37,7 @@ interface AuthContextType {
   /** Wait for this to clear before redirecting based on the user or role. */
   loading: boolean;
   signInWithUsername: (username: string, password: string) => Promise<{ error: Error | null }>;
-  signUpWithUsername: (username: string, password: string) => Promise<{ error: Error | null }>;
+  signUpWithUsername: (username: string, password: string, captchaToken?: string) => Promise<{ error: Error | null }>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
@@ -118,13 +118,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const signUpWithUsername = async (username: string, password: string) => {
+  const signUpWithUsername = async (username: string, password: string, captchaToken?: string) => {
     try {
       const email = username.includes('@') ? username.trim() : `${username}@${authDomain()}`;
       const { error } = await supabase.auth.signUp({
         email,
         password,
-        options: { data: { username: username.includes('@') ? username.split('@')[0] : username } },
+        options: {
+          data: { username: username.includes('@') ? username.split('@')[0] : username },
+          ...(captchaToken ? { captchaToken } : {}),
+        },
       });
 
       if (error) throw error;

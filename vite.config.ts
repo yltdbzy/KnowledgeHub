@@ -36,4 +36,20 @@ export default defineConfig({
       "react/jsx-dev-runtime",
     ],
   },
+  build: {
+    chunkSizeWarningLimit: 700,
+    rollupOptions: {
+      output: {
+        // 把体积大且很少变动的依赖拆出去，发版时用户只需重新下载业务代码
+        manualChunks(id: string) {
+          if (!id.includes("node_modules")) return undefined;
+          if (/[\\/]node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/.test(id)) return "vendor-react";
+          if (id.includes("@radix-ui") || id.includes("cmdk") || id.includes("sonner") || id.includes("motion")) return "vendor-ui";
+          if (id.includes("@supabase") || id.includes("eventsource-parser")) return "vendor-supabase";
+          if (id.includes("marked") || id.includes("dompurify") || id.includes("highlight.js") || id.includes("katex")) return "vendor-markdown";
+          return undefined;
+        },
+      },
+    },
+  },
 });

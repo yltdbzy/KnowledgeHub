@@ -1,6 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { toast } from 'sonner';
 import PageMeta from '@/components/common/PageMeta';
+import { useAuth } from '@/contexts/AuthContext';
+import { getAiReviewEnabled, setAiReviewEnabled } from '@/services/api';
 import { aiConfig, testAiConnection } from '@/services/ai';
 
 type Provider = 'zhipu' | 'ollama' | 'custom';
@@ -44,6 +47,36 @@ const labelClass = 'text-xs text-muted-foreground';
 export default function SettingsPage() {
   const current = aiConfig();
   const desktop = typeof window === 'undefined' ? undefined : window.khDesktop;
+  const { user, refreshProfile } = useAuth();
+  const [autoReview, setAutoReview] = useState<boolean | null>(null);
+  const [savingReview, setSavingReview] = useState(false);
+  const [lastBackup, setLastBackup] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user) {
+      setAutoReview(null);
+      return;
+    }
+    let active = true;
+    getAiReviewEnabled(user.id)
+      .then((enabled) => {
+        if (active) setAutoReview(enabled);
+      })
+      .catch(() => {
+        if (active) setAutoReview(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+
+  useEffect(() => {
+    try {
+      setLastBackup(window.localStorage.getItem('kh-last-backup'));
+    } catch {
+      setLastBackup(null);
+    }
+  }, []);
 
   const [provider, setProvider] = useState<Provider>('zhipu');
   const [baseUrl, setBaseUrl] = useState(current.baseUrl || PRESETS.zhipu.baseUrl);
@@ -118,12 +151,29 @@ export default function SettingsPage() {
     setStatus(null);
     try {
       // 走 aiFetch：桌面版经主进程转发（避开浏览器 CORS 拦截），网页版直接 fetch
-      const text = await testAiConnection({ baseUrl, apiKey, model });
+      const text = await testAiConnection({ baseUrl, apiKey, model, proxyUrl: current.proxyUrl });
       setStatus(text.trim() ? '连接成功：' + text.trim().slice(0, 60) : '连接成功，但模型返回为空，检查模型名或 max_tokens');
     } catch (error) {
       setStatus('连接失败：' + (error instanceof Error ? error.message : String(error)));
     } finally {
       setTesting(false);
+    }
+  };
+
+  const toggleAutoReview = async () => {
+    if (!user || autoReview === null || savingReview) return;
+    setSavingReview(true);
+    const next = !autoReview;
+    try {
+      await setAiReviewEnabled(user.id, next);
+      setAutoReview(next);
+      await refreshProfile();
+      toast.success(next ? '已开启：发布后自动留下 AI 点评' : '已关闭：发布文章不再请求 AI 点评');
+    } catch (error) {
+      console.error(error);
+      toast.error('保存失败，请先执行最新数据库迁移');
+    } finally {
+      setSavingReview(false);
     }
   };
 
@@ -224,7 +274,11 @@ export default function SettingsPage() {
           <p className="sig-index text-foreground">说明</p>
           <ul className="mt-3 space-y-3">
             <li>· 配置文件位置：{desktop ? desktop.configPath : '仅桌面版支持，网页版请用 .env 配置'}</li>
-            <li>· 当前生效模型：{current.baseUrl ? current.model : '未配置'}</li>
+            <li>
+              · 当前模式：
+              {current.proxyUrl ? '服务端代理（浏览器不含 key）' : current.baseUrl ? '直连模型服务' : '未配置（检索模式）'}
+            </li>
+            <li>· 当前生效模型：{current.proxyUrl || current.baseUrl ? current.model : '未配置'}</li>
             <li>· key 以明文存在本机 JSON 里，不要把这个文件提交到仓库或发给别人。</li>
             <li>· 换模型或换 key 后重载页面即可生效，不需要重新打包 exe。</li>
           </ul>
@@ -233,6 +287,40 @@ export default function SettingsPage() {
               返回智能问答
             </Link>
           </p>
+
+          <div className="mt-8 border-t border-border pt-5">
+            <p className="sig-index text-foreground">个人偏好</p>
+            {user ? (
+              <label className="mt-3 flex cursor-pointer items-start gap-3 text-sm">
+                <input
+                  type="checkbox"
+                  checked={Boolean(autoReview)}
+                  disabled={autoReview === null || savingReview}
+                  onChange={toggleAutoReview}
+                  className="mt-1 h-4 w-4 shrink-0 accent-primary"
+                />
+                <span>
+                  发布文章后让 AI 自动留一条点评
+                  <span className="mt-1 block text-xs leading-6 text-muted-foreground">
+                    关掉后不再消耗模型额度；已经留下的点评可以在文章页点「移除点评」。
+                  </span>
+                </span>
+              </label>
+            ) : (
+              <p className="mt-2 text-sm">登录后可以关闭自动点评。</p>
+            )}
+          </div>
+
+          <div className="mt-6 border-t border-border pt-5">
+            <p className="sig-index text-foreground">数据备份</p>
+            <p className="mt-2 text-sm">{lastBackup ? `上次导出：${lastBackup}` : '还没有导出过备份'}</p>
+            <p className="mt-1 text-xs leading-6 text-muted-foreground">
+              免费版数据库的自动备份窗口有限，建议每月导出一次 JSON，放在本地或私有仓库。
+            </p>
+            <Link to="/import" className="mt-2 inline-block text-xs text-primary underline-offset-4 hover:underline">
+              去导出 JSON 备份
+            </Link>
+          </div>
 
           <div className="mt-8 border-t border-border pt-5">
             <p className="sig-index text-foreground">版本</p>

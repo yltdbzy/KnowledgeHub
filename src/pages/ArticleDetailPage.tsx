@@ -21,12 +21,13 @@ import { renderMarkdown } from '@/lib/markdown';
 import { extractHeadings } from '@/lib/toc';
 import {
   addComment,
+  deleteAiComment,
   deleteArticle,
   getArticle,
   hasFavorited,
   hasLiked,
   listBacklinks,
-  listCommentTree,
+  listCommentPage,
   listRelatedArticles,
   listRevisions,
   restoreRevision,
@@ -57,6 +58,11 @@ export default function ArticleDetailPage() {
   const [liked, setLiked] = useState(false);
   const [favorited, setFavorited] = useState(false);
   const [comments, setComments] = useState<CommentNode[]>([]);
+  const [commentOffset, setCommentOffset] = useState(0);
+  const [hasMoreComments, setHasMoreComments] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [aiPending, setAiPending] = useState(false);
+  const [removingAi, setRemovingAi] = useState(false);
   const [draft, setDraft] = useState('');
   const [replyTo, setReplyTo] = useState<{ id: string; name: string } | null>(null);
   const [replyDraft, setReplyDraft] = useState('');
@@ -79,17 +85,20 @@ export default function ArticleDetailPage() {
   const isAuthor = Boolean(user && article && article.author_id === user.id);
   const canRead = Boolean(article && (!article.is_removed || isAuthor || profile?.role === 'admin'));
   const totalComments = comments.reduce((sum, item) => sum + 1 + item.children.length, 0);
+  const hasAiComment = comments.some((item) => item.is_ai);
 
   useEffect(() => {
     if (!id) return;
     let active = true;
     setLoading(true);
 
-    Promise.all([getArticle(id), listCommentTree(id)])
-      .then(async ([nextArticle, nextComments]) => {
+    Promise.all([getArticle(id), listCommentPage(id, 0)])
+      .then(async ([nextArticle, nextCommentPage]) => {
         if (!active) return;
         setArticle(nextArticle);
-        setComments(nextComments);
+        setComments(nextCommentPage.items);
+        setCommentOffset(nextCommentPage.rootCount);
+        setHasMoreComments(nextCommentPage.hasMore);
 
         if (nextArticle && nextArticle.status === 'published' && !nextArticle.is_removed) {
           try {
@@ -146,6 +155,42 @@ export default function ArticleDetailPage() {
       active = false;
     };
   }, [article?.title, article?.id]);
+
+  // 作者刚发布后，AI 点评是异步写入的：短时间内轮询几次，让它自己出现，不用手动刷新
+  useEffect(() => {
+    if (!article || !user || article.author_id !== user.id) return;
+    if (article.status !== 'published' || article.is_removed) return;
+    if (hasAiComment) return;
+
+    setAiPending(true);
+    let active = true;
+    let tries = 0;
+    const timer = window.setInterval(async () => {
+      tries += 1;
+      try {
+        const page = await listCommentPage(article.id, 0);
+        if (!active) return;
+        setComments(page.items);
+        setCommentOffset(page.rootCount);
+        setHasMoreComments(page.hasMore);
+        if (page.items.some((item) => item.is_ai)) {
+          setAiPending(false);
+          window.clearInterval(timer);
+        }
+      } catch {
+        /* 轮询失败不打扰用户，次数到了自动停 */
+      }
+      if (tries >= 6) {
+        setAiPending(false);
+        window.clearInterval(timer);
+      }
+    }, 3000);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [article?.id, article?.status, article?.is_removed, article?.author_id, user?.id, hasAiComment]);
 
   const openRevisions = async () => {
     if (!article) return;
@@ -207,7 +252,51 @@ export default function ArticleDetailPage() {
 
   const refreshComments = async () => {
     if (!article) return;
-    setComments(await listCommentTree(article.id));
+    const page = await listCommentPage(article.id, 0);
+    setComments(page.items);
+    setCommentOffset(page.rootCount);
+    setHasMoreComments(page.hasMore);
+  };
+
+  const loadMoreComments = async () => {
+    if (!article || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await listCommentPage(article.id, commentOffset);
+      setComments((current) => {
+        const seen = new Set(current.map((item) => item.id));
+        return [...current, ...page.items.filter((item) => !seen.has(item.id))];
+      });
+      setCommentOffset((offset) => offset + page.rootCount);
+      setHasMoreComments(page.hasMore);
+    } catch (error) {
+      console.error(error);
+      toast.error('加载更多评论失败');
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const removeAiReview = async () => {
+    if (!article || removingAi) return;
+    setRemovingAi(true);
+    try {
+      const removed = await deleteAiComment(article.id);
+      await refreshComments();
+      if (removed > 0) {
+        setArticle((current) =>
+          current ? { ...current, comment_count: Math.max(current.comment_count - removed, 0) } : current,
+        );
+        toast.success('已移除 AI 点评，下次修改并重新发布会重新生成');
+      } else {
+        toast.message('这篇文章没有 AI 点评');
+      }
+    } catch (error) {
+      console.error(error);
+      toast.error('移除失败：' + (error instanceof Error ? error.message : '请先执行最新数据库迁移'));
+    } finally {
+      setRemovingAi(false);
+    }
   };
 
   const toggleLike = async () => {
@@ -522,7 +611,9 @@ export default function ArticleDetailPage() {
       <section className="mt-14 max-w-3xl border-t border-border pt-8">
         <div className="flex items-baseline justify-between gap-4">
           <h2 className="sig-serif text-xl">评论</h2>
-          <p className="text-xs text-muted-foreground">共 {totalComments} 条</p>
+          <p className="text-xs text-muted-foreground">
+            共 {totalComments} 条{aiPending ? ' · AI 正在读这篇文章…' : ''}
+          </p>
         </div>
 
         {user ? (
@@ -576,7 +667,18 @@ export default function ArticleDetailPage() {
                   >
                     回复
                   </button>
-                  {user && user.id !== comment.user_id ? (
+                  {comment.is_ai ? (
+                    isAuthor ? (
+                      <button
+                        type="button"
+                        onClick={removeAiReview}
+                        disabled={removingAi}
+                        className="text-muted-foreground underline-offset-4 hover:text-destructive hover:underline disabled:opacity-50"
+                      >
+                        {removingAi ? '移除中…' : '移除点评'}
+                      </button>
+                    ) : null
+                  ) : user && user.id !== comment.user_id ? (
                     <button
                       type="button"
                       onClick={() => openReport('comment', comment.id, `${comment.author_name || '读者'} 的评论`)}
@@ -635,6 +737,19 @@ export default function ArticleDetailPage() {
             <li className="py-8 text-sm text-muted-foreground">还没有评论，来说第一句。</li>
           )}
         </ul>
+
+        {hasMoreComments ? (
+          <div className="mt-6 flex justify-center">
+            <button
+              type="button"
+              onClick={loadMoreComments}
+              disabled={loadingMore}
+              className="sig-btn sig-btn-ghost disabled:opacity-60"
+            >
+              {loadingMore ? '加载中…' : '加载更多评论'}
+            </button>
+          </div>
+        ) : null}
       </section>
 
       <Dialog open={revisionsOpen} onOpenChange={setRevisionsOpen}>

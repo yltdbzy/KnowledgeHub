@@ -13,7 +13,7 @@ KnowledgeHub 是一个面向个人学习与知识沉淀的知识管理平台：�
 - 文章详情：封面、正文渲染、标签、阅读量、相关阅读推荐
 
 **互动**
-- 点赞、收藏、评论，以及**两级评论回复**
+- 点赞、收藏、评论，以及**两级评论回复**（顶层评论分页加载，回复随父批量取）
 - 举报文章或评论，管理员在后台处置（隐藏评论 / 下架文章 / 忽略）
 - 作者公开主页（`/authors/:id`），展示简介与已发布文章
 
@@ -26,7 +26,9 @@ KnowledgeHub 是一个面向个人学习与知识沉淀的知识管理平台：�
 **AI（阶段 8）**
 - `/ai` 智能问答：BM25 检索 + 可选向量重排 + 可选大模型生成，回答附来源与原文片段
 - 编辑页 AI 助手：生成摘要、标题候选、标签推荐
+- **自动点评机器人**：文章发布后以「AI 助手」身份留一条读者视角点评（概括 + 亮点 + 建议），同一篇只留一条，作者可在文章页「移除点评」，设置页可整体关闭
 - 未配置模型时自动退化为检索摘录与关键词规则，界面明确标注，不伪造生成结果
+- 公开部署可选服务端代理：`VITE_AI_PROXY_URL` 指向仓库内置的 Edge Function，浏览器不再持有 key，按登录用户每日限次
 
 **效率与连接**
 - 命令面板 `⌘K / Ctrl+K`：搜文章、跳页面，键盘上下选择
@@ -101,8 +103,14 @@ bash scripts/build-init-sql.sh   # 重新生成 database/init.sql
 - `restore_article_revision` 回滚函数（作者本人或管理员可调用，回滚前的当前内容也会留档）
 - 管理员回滚动作写入 `operation_logs`
 
-> 在已有库上**必须先执行这两个迁移**，否则封面、评论回复、举报、日志、统计、版本历史相关功能会提示失败；
-> 其余功能在迁移前仍可正常使用（相关查询会自动降级）。
+**后续迁移（按文件名顺序，均为幂等，可重复执行）**
+
+- `20261224160000_allow_cover_url.sql`：修复封面被守卫触发器重置
+- `20261228100000_ai_review_comment.sql`：评论 `is_ai`、`user_id` 可空、`post_ai_comment` 函数
+- `20261228120000_ai_review_ops.sql`：`profiles.ai_review_enabled`、`delete_ai_comment`、`ai_usage` + `consume_ai_quota`、`platform_overview` 统计排除 AI 点评
+
+> 在已有库上**必须按顺序执行这些迁移**，否则封面、评论回复、举报、日志、统计、版本历史、AI 点评相关功能会提示失败；
+> 未执行的迁移对应功能会自动降级（只读或跳过），不影响其余部分。
 
 ## 环境变量
 
@@ -116,6 +124,8 @@ bash scripts/build-init-sql.sh   # 重新生成 database/init.sql
 | `VITE_AI_MODEL` | 否 | 对话模型 |
 | `VITE_AI_EMBEDDING_MODEL` | 否 | 向量模型，启用语义重排 |
 | `VITE_AI_TOP_K` | 否 | 回答携带片段数，默认 5 |
+| `VITE_AI_PROXY_URL` | 否 | Edge Function 代理地址；配置后浏览器不含 key，按登录用户每日限次 |
+| `VITE_TURNSTILE_SITE_KEY` | 否 | Cloudflare Turnstile site key；配置后注册需人机验证 |
 
 AI 部分的行为、接口约定与扩展方式见 [docs/ai-setup.md](docs/ai-setup.md)。
 

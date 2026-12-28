@@ -163,6 +163,11 @@ export default function ImportPage() {
         return;
       }
       downloadText(`${safeFileName('knowledgehub-export')}-${new Date().toISOString().slice(0, 10)}.json`, bundleToJson(articles), 'application/json;charset=utf-8');
+      try {
+        window.localStorage.setItem('kh-last-backup', new Date().toISOString().slice(0, 16).replace('T', ' '));
+      } catch {
+        /* 隐私模式下写不了 localStorage，忽略即可 */
+      }
       toast.success(`已导出 ${articles.length} 篇文章（JSON）`);
     } catch (error) {
       console.error(error);

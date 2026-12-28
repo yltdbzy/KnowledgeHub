@@ -1,6 +1,6 @@
 {
   "name": "knowledgehub",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -82,7 +82,7 @@
     "@biomejs/biome": "2.5.12",
     "@tailwindcss/container-queries": "^0.1.1",
     "@testing-library/jest-dom": "^6.10.0",
-    "@testing-library/react": "^16.3.2",
+    "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.4",
     "@types/bmapgl": "^0.0.7",
     "@types/lodash": "^4.17.24",

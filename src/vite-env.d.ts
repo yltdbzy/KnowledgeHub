@@ -14,6 +14,10 @@ interface ImportMetaEnv {
   readonly VITE_AI_EMBEDDING_MODEL?: string;
   /** 单个问题携带的知识片段数量上限 */
   readonly VITE_AI_TOP_K?: string;
+  /** Edge Function 代理地址；配置后浏览器不再持有模型 key，由服务端校验登录态与日配额 */
+  readonly VITE_AI_PROXY_URL?: string;
+  /** Cloudflare Turnstile site key；配置后注册需要人机验证 */
+  readonly VITE_TURNSTILE_SITE_KEY?: string;
   /** 登录邮箱后缀，默认 miaoda.com；换平台时只改这里 */
   readonly VITE_AUTH_DOMAIN?: string;
 }
@@ -32,6 +36,7 @@ interface RuntimeAiConfig {
   model?: string;
   embeddingModel?: string;
   topK?: number;
+  proxyUrl?: string;
 }
 
 interface KhDesktopAiRequest {

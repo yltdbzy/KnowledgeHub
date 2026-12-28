@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import Turnstile from '@/components/common/Turnstile';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useAuth } from '@/contexts/AuthContext';
 import { isEmailIdentifier, validateIdentifier, validatePassword } from '@/lib/format';
 import { usernameTaken } from '@/services/api';
 
 type Mode = 'login' | 'register';
+
+/** 两次提交之间的最小间隔：配合后台的 Auth 频控，挡住脚本连续刷注册 */
+const COOLDOWN_MS = 5000;
 
 export default function AuthPage() {
   const { user, loading, signInWithUsername, signUpWithUsername } = useAuth();
@@ -21,6 +25,9 @@ export default function AuthPage() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [legal, setLegal] = useState<'agreement' | 'privacy' | null>(null);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [cooldownUntil, setCooldownUntil] = useState(0);
+  const turnstileKey = import.meta.env.VITE_TURNSTILE_SITE_KEY ?? '';
 
   useEffect(() => {
     if (!loading && user) navigate(from, { replace: true });
@@ -54,6 +61,11 @@ export default function AuthPage() {
       return;
     }
 
+    if (Date.now() < cooldownUntil) {
+      setError(`操作太频繁，请 ${Math.ceil((cooldownUntil - Date.now()) / 1000)} 秒后再试`);
+      return;
+    }
+
     setSubmitting(true);
     try {
       if (mode === 'register') {
@@ -64,7 +76,7 @@ export default function AuthPage() {
             return;
           }
         }
-        const { error: signUpError } = await signUpWithUsername(username.trim(), password);
+        const { error: signUpError } = await signUpWithUsername(username.trim(), password, captchaToken ?? undefined);
         if (signUpError) throw signUpError;
       }
 
@@ -83,6 +95,7 @@ export default function AuthPage() {
       }
     } finally {
       setSubmitting(false);
+      setCooldownUntil(Date.now() + COOLDOWN_MS);
     }
   };
 
@@ -197,6 +210,13 @@ export default function AuthPage() {
               </div>
             ) : null}
 
+            {mode === 'register' && turnstileKey ? (
+              <div>
+                <Turnstile siteKey={turnstileKey} onToken={setCaptchaToken} />
+                <p className="mt-1 text-xs text-muted-foreground">完成人机验证后才能提交注册</p>
+              </div>
+            ) : null}
+
             <label className="flex min-h-12 items-start gap-3 text-xs leading-6 text-muted-foreground">
               <input
                 type="checkbox"
@@ -230,8 +250,18 @@ export default function AuthPage() {
               </p>
             ) : null}
 
-            <button type="submit" disabled={submitting} className="sig-btn sig-btn-primary w-full disabled:opacity-60">
-              {submitting ? '处理中…' : mode === 'login' ? '登录' : '注册并登录'}
+            <button
+              type="submit"
+              disabled={submitting || (mode === 'register' && Boolean(turnstileKey) && !captchaToken)}
+              className="sig-btn sig-btn-primary w-full disabled:opacity-60"
+            >
+              {submitting
+                ? '处理中…'
+                : mode === 'login'
+                  ? '登录'
+                  : turnstileKey && !captchaToken
+                    ? '请先完成人机验证'
+                    : '注册并登录'}
             </button>
 
             <p className="text-center text-xs text-muted-foreground">

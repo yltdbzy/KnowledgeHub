@@ -278,6 +278,55 @@ export async function listComments(articleId: string): Promise<Comment[]> {
   return Array.isArray(data) ? data : [];
 }
 
+export const COMMENT_PAGE_SIZE = 30;
+
+export interface CommentPage {
+  items: CommentNode[];
+  /** 本页返回的顶层评论条数，用作下一页的 offset（回复不算） */
+  rootCount: number;
+  hasMore: boolean;
+}
+
+/**
+ * 顶层评论分页：先取一页顶层评论，再按父 id 批量取它们的回复。
+ * 这样老文章不会因为前 200 条全是回复而看不到早期讨论。
+ */
+export async function listCommentPage(
+  articleId: string,
+  offset = 0,
+  limit = COMMENT_PAGE_SIZE,
+): Promise<CommentPage> {
+  const { data: roots, error } = await supabase
+    .from('comments')
+    .select('*')
+    .eq('article_id', articleId)
+    .is('parent_id', null)
+    .eq('is_hidden', false)
+    .order('created_at', { ascending: false })
+    .range(offset, offset + limit - 1);
+  if (error) throw error;
+
+  const rootRows = (roots ?? []) as Comment[];
+  const ids = rootRows.map((row) => row.id);
+  let replies: Comment[] = [];
+  if (ids.length) {
+    const { data: childRows, error: childError } = await supabase
+      .from('comments')
+      .select('*')
+      .in('parent_id', ids)
+      .eq('is_hidden', false)
+      .order('created_at', { ascending: true });
+    if (childError) throw childError;
+    replies = (childRows ?? []) as Comment[];
+  }
+
+  return {
+    items: buildCommentTree([...rootRows, ...replies]),
+    rootCount: rootRows.length,
+    hasMore: rootRows.length >= limit,
+  };
+}
+
 /** 把扁平评论整理成两级树：顶层按时间倒序，回复按时间正序挂在顶层下 */
 export function buildCommentTree(rows: Comment[]): CommentNode[] {
   const byId = new Map<string, CommentNode>();
@@ -315,6 +364,41 @@ export async function addComment(articleId: string, content: string, parentId?: 
   if (error) throw error;
 }
 
+/** 这篇文章是否已经有过 AI 点评：生成前先查，避免改文章重发时白烧一次模型调用 */
+export async function hasAiReview(articleId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('comments')
+    .select('id')
+    .eq('article_id', articleId)
+    .eq('is_ai', true)
+    .limit(1);
+  if (error) throw error;
+  return Boolean(data && data.length);
+}
+
+/** 作者或管理员删除自己文章下的 AI 点评，返回删除条数 */
+export async function deleteAiComment(articleId: string): Promise<number> {
+  const { data, error } = await supabase.rpc('delete_ai_comment', { p_article_id: articleId });
+  if (error) throw error;
+  return Number(data ?? 0);
+}
+
+/** 用户是否开启「发布后自动点评」；迁移没执行时按开启处理，不让功能整块失效 */
+export async function getAiReviewEnabled(userId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('ai_review_enabled')
+    .eq('id', userId)
+    .maybeSingle();
+  if (error) return true;
+  return (data as { ai_review_enabled?: boolean } | null)?.ai_review_enabled !== false;
+}
+
+export async function setAiReviewEnabled(userId: string, enabled: boolean): Promise<void> {
+  const { error } = await supabase.from('profiles').update({ ai_review_enabled: enabled }).eq('id', userId);
+  if (error) throw error;
+}
+
 /** 以机器人身份给文章留一条 AI 点评（同一篇文章只会有一条） */
 export async function postAiComment(articleId: string, content: string): Promise<string | null> {
   const { data, error } = await supabase.rpc('post_ai_comment', {
@@ -328,6 +412,11 @@ export async function postAiComment(articleId: string, content: string): Promise
 /** 发布成功后异步点评，失败不影响主流程 */
 async function requestAiReview(articleId: string, input: ArticleInput): Promise<void> {
   try {
+    // 已经点评过就不再生成：幂等写入只挡重复落库，不挡重复调用模型
+    if (await hasAiReview(articleId)) return;
+    const { data: auth } = await supabase.auth.getUser();
+    if (auth.user && !(await getAiReviewEnabled(auth.user.id))) return;
+
     const review = await generateArticleReview({
       title: input.title,
       summary: input.summary,
@@ -436,7 +525,7 @@ export async function updateProfile(userId: string, bio: string): Promise<void> 
 export async function listUsers(keyword?: string): Promise<Profile[]> {
   let request = supabase
     .from('profiles')
-    .select('id, username, role, bio, created_at, updated_at, email, phone, avatar_url, disabled')
+    .select('id, username, role, bio, created_at, updated_at, email, phone, avatar_url, disabled, ai_review_enabled')
     .order('created_at', { ascending: true })
     .limit(200);
 

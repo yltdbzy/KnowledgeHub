@@ -491,6 +491,7 @@ export type Database = {
       }
       profiles: {
         Row: {
+          ai_review_enabled: boolean
           avatar_url: string | null
           bio: string
           created_at: string
@@ -504,6 +505,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          ai_review_enabled?: boolean
           avatar_url?: string | null
           bio?: string
           created_at?: string
@@ -516,6 +518,7 @@ export type Database = {
           username: string
         }
         Update: {
+          ai_review_enabled?: boolean
           avatar_url?: string | null
           bio?: string
           created_at?: string
@@ -574,6 +577,14 @@ export type Database = {
       post_ai_comment: {
         Args: { p_article_id: string; p_content: string }
         Returns: string
+      }
+      delete_ai_comment: {
+        Args: { p_article_id: string }
+        Returns: number
+      }
+      consume_ai_quota: {
+        Args: { p_limit?: number }
+        Returns: Json
       }
       admin_set_article_removed: {
         Args: { p_article_id: string; p_removed: boolean }

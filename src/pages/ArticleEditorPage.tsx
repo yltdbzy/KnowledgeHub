@@ -255,7 +255,8 @@ export default function ArticleEditorPage() {
             {isEditing ? '编辑文章' : '写新文章'}
           </h1>
         </div>
-        <div className="flex shrink-0 items-center gap-3">
+        {/* 小屏上标题与操作按钮并排会挤，按钮改为整行右对齐并允许换行 */}
+        <div className="flex w-full shrink-0 flex-wrap items-center justify-end gap-2 md:w-auto md:gap-3">
           <Link to={id ? `/articles/${id}` : '/articles'} className="sig-btn sig-btn-ghost">
             取消
           </Link>

@@ -1,4 +1,5 @@
 import { supabase } from '@/db/supabase';
+import { buildReviewDigest } from '@/lib/review';
 import {
   cosine,
   extractSnippet,
@@ -49,6 +50,8 @@ export interface AiConfig {
   model: string;
   embeddingModel: string;
   topK: number;
+  /** 服务端代理地址（Edge Function）：配置后浏览器不再持有 key，改由登录态 + 日配额转发 */
+  proxyUrl: string;
 }
 
 function clampTopK(value: unknown, fallback = 5): number {
@@ -63,13 +66,14 @@ function clampTopK(value: unknown, fallback = 5): number {
 function runtimeAiConfig(): AiConfig | null {
   const injected = typeof window === 'undefined' ? null : window.__KH_CONFIG__;
   const ai = injected?.ai;
-  if (!ai || !ai.baseUrl) return null;
+  if (!ai || (!ai.baseUrl && !ai.proxyUrl)) return null;
   return {
-    baseUrl: String(ai.baseUrl).replace(/\/$/, ''),
+    baseUrl: String(ai.baseUrl ?? '').replace(/\/$/, ''),
     apiKey: ai.apiKey ?? '',
     model: ai.model || 'glm-4-flash',
     embeddingModel: ai.embeddingModel ?? '',
     topK: clampTopK(ai.topK),
+    proxyUrl: ai.proxyUrl ?? '',
   };
 }
 
@@ -86,6 +90,7 @@ export function aiConfig(): AiConfig {
     model: env.VITE_AI_MODEL ?? 'glm-4-flash',
     embeddingModel: env.VITE_AI_EMBEDDING_MODEL ?? '',
     topK: clampTopK(env.VITE_AI_TOP_K),
+    proxyUrl: (env.VITE_AI_PROXY_URL ?? '').trim(),
   };
 }
 
@@ -97,48 +102,117 @@ export function aiConfigSource(): AiConfigSource {
 }
 
 export function isLlmConfigured(config: AiConfig = aiConfig()): boolean {
-  return Boolean(config.baseUrl && config.apiKey && config.model);
+  return Boolean(config.proxyUrl || (config.baseUrl && config.apiKey && config.model));
 }
 
-// 语料缓存：避免每次提问都全量拉取文章正文，默认 5 分钟失效
+// 语料分两层缓存：先拉「标题 + 摘要」这类轻量元数据（5 分钟），再只为问题挑出的候选去取正文（10 分钟/篇）。
+// 这样文章多了也不会每次提问都全量拉全站正文，首问耗时只和候选数量有关。
 const CORPUS_TTL_MS = 5 * 60 * 1000;
+const BODY_TTL_MS = 10 * 60 * 1000;
+const META_LIMIT = 400;
+const CANDIDATE_LIMIT = 36;
 
-let corpusCache: { docs: KnowledgeDoc[]; limit: number; at: number } | null = null;
-let corpusInflight: { limit: number; promise: Promise<KnowledgeDoc[]> } | null = null;
+interface CorpusMeta {
+  id: string;
+  title: string;
+  summary: string | null;
+  author_name: string | null;
+  published_at: string | null;
+}
+
+let metaCache: { rows: CorpusMeta[]; at: number } | null = null;
+let metaInflight: Promise<CorpusMeta[]> | null = null;
+const bodyCache = new Map<string, { content: string; at: number }>();
 
 /** 文章发布、下架后调用，让下一次提问重新拉取语料 */
 export function invalidateCorpusCache(): void {
-  corpusCache = null;
+  metaCache = null;
+  bodyCache.clear();
 }
 
-async function loadCorpus(limit: number): Promise<KnowledgeDoc[]> {
+async function loadMeta(): Promise<CorpusMeta[]> {
   const { data, error } = await supabase
     .from('articles')
-    .select('id, title, summary, content, author_name, published_at')
+    .select('id, title, summary, author_name, published_at')
     .eq('status', 'published')
     .eq('is_removed', false)
     .order('published_at', { ascending: false })
-    .limit(limit);
+    .limit(META_LIMIT);
   if (error) throw error;
-  return (data ?? []) as KnowledgeDoc[];
+  return (data ?? []) as CorpusMeta[];
 }
 
-async function fetchCorpus(limit = 400): Promise<KnowledgeDoc[]> {
-  const cached = corpusCache;
-  if (cached && cached.limit >= limit && Date.now() - cached.at < CORPUS_TTL_MS) return cached.docs;
-
-  const pending = corpusInflight;
-  if (pending && pending.limit >= limit) return pending.promise;
-
-  const promise = loadCorpus(limit);
-  corpusInflight = { limit, promise };
+async function fetchMeta(): Promise<CorpusMeta[]> {
+  if (metaCache && Date.now() - metaCache.at < CORPUS_TTL_MS) return metaCache.rows;
+  if (metaInflight) return metaInflight;
+  const promise = loadMeta();
+  metaInflight = promise;
   try {
-    const docs = await promise;
-    corpusCache = { docs, limit, at: Date.now() };
-    return docs;
+    const rows = await promise;
+    metaCache = { rows, at: Date.now() };
+    return rows;
   } finally {
-    if (corpusInflight?.promise === promise) corpusInflight = null;
+    metaInflight = null;
   }
+}
+
+/** 中文没有空格，用「整串命中 + 2 字切片」在标题/摘要上粗排，只为挑候选，不做精排 */
+function metaScore(question: string, row: CorpusMeta): number {
+  const q = question.toLowerCase().replace(/\s+/g, ' ').trim();
+  if (!q) return 0;
+  const title = row.title.toLowerCase();
+  const summary = (row.summary ?? '').toLowerCase();
+  let score = 0;
+  if (title.includes(q)) score += 20;
+  if (summary.includes(q)) score += 8;
+  const grams = new Set<string>();
+  for (const token of q.split(/[\s,，。、;；:：!！?？()（）《》]+/)) {
+    if (token.length >= 2) grams.add(token);
+    if (/^[\u4e00-\u9fa5]+$/.test(token)) {
+      for (let i = 0; i + 2 <= token.length; i += 1) grams.add(token.slice(i, i + 2));
+    }
+  }
+  for (const gram of grams) {
+    if (title.includes(gram)) score += 3;
+    else if (summary.includes(gram)) score += 1;
+  }
+  return score;
+}
+
+async function fetchBodies(ids: string[]): Promise<Map<string, string>> {
+  const missing = ids.filter((id) => {
+    const cached = bodyCache.get(id);
+    return !cached || Date.now() - cached.at >= BODY_TTL_MS;
+  });
+  if (missing.length) {
+    const { data, error } = await supabase.from('articles').select('id, content').in('id', missing);
+    if (error) throw error;
+    const at = Date.now();
+    for (const row of (data ?? []) as { id: string; content: string }[]) {
+      bodyCache.set(row.id, { content: row.content, at });
+    }
+  }
+  const result = new Map<string, string>();
+  for (const id of ids) result.set(id, bodyCache.get(id)?.content ?? '');
+  return result;
+}
+
+async function fetchCorpus(question: string, candidateLimit = CANDIDATE_LIMIT): Promise<KnowledgeDoc[]> {
+  const meta = await fetchMeta();
+  if (!meta.length) return [];
+  const scored = meta
+    .map((row) => ({ row, score: metaScore(question, row) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, Math.max(candidateLimit, 12));
+  const bodies = await fetchBodies(scored.map((item) => item.row.id));
+  return scored.map(({ row }) => ({
+    id: row.id,
+    title: row.title,
+    summary: row.summary ?? '',
+    content: bodies.get(row.id) ?? '',
+    author_name: row.author_name ?? '',
+    published_at: row.published_at,
+  }));
 }
 
 const REQUEST_TIMEOUT_MS = 60_000;
@@ -208,11 +282,20 @@ async function aiFetch(url: string, init: AiFetchInit, timeoutMs = REQUEST_TIMEO
 }
 
 /** 「测试连接」用：发一句最短的确认，返回模型回复文本（设置页与生成回答共用同一出口） */
-export async function testAiConnection(input: { baseUrl: string; apiKey: string; model: string }): Promise<string> {
-  const endpoint = input.baseUrl.replace(/\/$/, '') + '/chat/completions';
+export async function testAiConnection(input: {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  proxyUrl?: string;
+}): Promise<string> {
+  const viaProxy = Boolean(input.proxyUrl);
+  const endpoint = viaProxy ? String(input.proxyUrl) : input.baseUrl.replace(/\/$/, '') + '/chat/completions';
   const response = await aiFetch(endpoint, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + input.apiKey },
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: viaProxy ? await proxyAuthorization() : 'Bearer ' + input.apiKey,
+    },
     body: JSON.stringify({
       model: input.model,
       messages: [{ role: 'user', content: '用一句话确认你在正常工作' }],
@@ -224,14 +307,26 @@ export async function testAiConnection(input: { baseUrl: string; apiKey: string;
   return payload.choices?.[0]?.message?.content ?? '';
 }
 
+/** 代理模式用登录态换访问权：key 只在服务端，浏览器拿不到 */
+async function proxyAuthorization(): Promise<string> {
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) throw new Error('服务端代理模式需要先登录');
+  return 'Bearer ' + token;
+}
+
 async function callChat(messages: { role: 'system' | 'user'; content: string }[], config: AiConfig): Promise<string> {
-  const response = await aiFetch(`${config.baseUrl}/chat/completions`, {
+  const viaProxy = Boolean(config.proxyUrl);
+  const endpoint = viaProxy ? config.proxyUrl : config.baseUrl + '/chat/completions';
+  const response = await aiFetch(endpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.apiKey}`,
+      Authorization: viaProxy ? await proxyAuthorization() : 'Bearer ' + config.apiKey,
     },
-    body: JSON.stringify({ model: config.model, temperature: 0.2, messages }),
+    body: viaProxy
+      ? JSON.stringify({ messages, temperature: 0.2 })
+      : JSON.stringify({ model: config.model, temperature: 0.2, messages }),
   });
 
   if (!response.ok) {
@@ -335,7 +430,7 @@ export async function generateArticleReview(input: ArticleReviewInput): Promise<
   }
 
   try {
-    const excerpt = plain.slice(0, 3500);
+    const excerpt = buildReviewDigest(input.content);
     const answer = await callChat(
       [
         {
@@ -367,7 +462,7 @@ export async function askKnowledge(question: string, options: { topK?: number } 
     return { mode: 'retrieval', answer: '', sources: [], notice: '先输入一个问题。' };
   }
 
-  const corpus = await fetchCorpus();
+  const corpus = await fetchCorpus(trimmed);
   if (!corpus.length) {
     return {
       mode: 'retrieval',

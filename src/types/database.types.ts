@@ -489,6 +489,65 @@ export type Database = {
           },
         ]
       }
+      notifications: {
+        Row: {
+          actor_name: string
+          article_id: string | null
+          article_title: string
+          comment_id: string | null
+          content_preview: string
+          created_at: string
+          id: string
+          kind: string
+          read_at: string | null
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          actor_name?: string
+          article_id?: string | null
+          article_title?: string
+          comment_id?: string | null
+          content_preview?: string
+          created_at?: string
+          id?: string
+          kind?: string
+          read_at?: string | null
+          user_id: string
+        }
+        Update: {
+          actor_name?: string
+          article_id?: string | null
+          article_title?: string
+          comment_id?: string | null
+          content_preview?: string
+          created_at?: string
+          id?: string
+          kind?: string
+          read_at?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notifications_user_id_fkey"
+            columns: ["user_id"]
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notifications_article_id_fkey"
+            columns: ["article_id"]
+            referencedRelation: "articles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notifications_comment_id_fkey"
+            columns: ["comment_id"]
+            referencedRelation: "comments"
+            referencedColumns: ["id"]
+          }
+        ]
+      }
       profiles: {
         Row: {
           ai_review_enabled: boolean
@@ -589,6 +648,14 @@ export type Database = {
       replace_article_tags: {
         Args: { p_article_id: string; p_tag_ids: string[] }
         Returns: undefined
+      }
+      mark_notifications_read: {
+        Args: { p_ids?: string[] | null }
+        Returns: number
+      }
+      notification_unread_count: {
+        Args: Record<string, never>
+        Returns: number
       }
       admin_set_article_removed: {
         Args: { p_article_id: string; p_removed: boolean }

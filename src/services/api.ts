@@ -949,7 +949,52 @@ type NotificationRow = {
   articles: { id: string; title: string } | null;
 };
 
+/** 通知来自 notifications 表（写入时由触发器投递，已读状态存库）；旧库没有该表时退回按评论实时拼接 */
 export async function getMyNotifications(userId: string): Promise<NotificationItem[]> {
+  const { data, error } = await supabase
+    .from('notifications')
+    .select('id, kind, article_id, article_title, actor_name, content_preview, created_at, read_at')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(100);
+
+  if (error) {
+    if (/notifications|schema cache|does not exist/i.test(error.message)) {
+      return getMyNotificationsFromComments(userId);
+    }
+    throw error;
+  }
+
+  type Row = {
+    id: string;
+    kind: 'comment' | 'reply';
+    article_id: string | null;
+    article_title: string;
+    actor_name: string;
+    content_preview: string;
+    created_at: string;
+    read_at: string | null;
+  };
+
+  return ((data ?? []) as Row[]).map((row) => ({
+    id: row.id,
+    kind: row.kind,
+    article_id: row.article_id ?? '',
+    article_title: row.article_title || '文章已不可见',
+    author_name: row.actor_name || '读者',
+    content: row.content_preview,
+    created_at: row.created_at,
+    read_at: row.read_at,
+  }));
+}
+
+export async function markNotificationsRead(ids?: string[]): Promise<number> {
+  const { data, error } = await supabase.rpc('mark_notifications_read', { p_ids: ids ?? null });
+  if (error) throw error;
+  return Number(data ?? 0);
+}
+
+async function getMyNotificationsFromComments(userId: string): Promise<NotificationItem[]> {
   const [onMyArticles, myComments] = await Promise.all([
     supabase
       .from('comments')
@@ -989,6 +1034,7 @@ export async function getMyNotifications(userId: string): Promise<NotificationIt
     author_name: row.author_name ?? '读者',
     content: row.content,
     created_at: row.created_at,
+    read_at: null,
   });
 
   return [...((onMyArticles.data ?? []) as unknown as NotificationRow[]).map((row) => mapRow(row, 'comment')),

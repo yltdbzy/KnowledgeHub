@@ -4,35 +4,14 @@ import PageMeta from '@/components/common/PageMeta';
 import { EmptyState } from '@/components/common/EmptyState';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatDateTime } from '@/lib/format';
-import { getMyNotifications } from '@/services/api';
+import { getMyNotifications, markNotificationsRead } from '@/services/api';
 import type { NotificationItem } from '@/types/types';
-
-const SEEN_KEY_PREFIX = 'knowledgehub:notifications:seen-at';
-
-/** 已读时间按账号隔离：同一浏览器切换账号互不影响 */
-function seenKey(userId?: string | null): string {
-  return `${SEEN_KEY_PREFIX}:${userId ?? 'guest'}`;
-}
 
 export default function NotificationsPage() {
   const { user } = useAuth();
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [seenAt, setSeenAt] = useState<string>('');
-
-  useEffect(() => {
-    if (!user) {
-      setSeenAt('');
-      return;
-    }
-    try {
-      setSeenAt(window.localStorage.getItem(seenKey(user.id)) ?? '');
-    } catch {
-      setSeenAt('');
-    }
-  }, [user?.id]);
-
   useEffect(() => {
     if (!user) return;
     let active = true;
@@ -56,15 +35,17 @@ export default function NotificationsPage() {
     };
   }, [user]);
 
-  const unread = useMemo(
-    () => items.filter((item) => !seenAt || item.created_at > seenAt).length,
-    [items, seenAt],
-  );
+  const unread = useMemo(() => items.filter((item) => !item.read_at).length, [items]);
 
-  const markSeen = () => {
-    const now = new Date().toISOString();
-    window.localStorage.setItem(seenKey(user?.id), now);
-    setSeenAt(now);
+  const markSeen = async () => {
+    if (!user) return;
+    try {
+      await markNotificationsRead();
+      const now = new Date().toISOString();
+      setItems((current) => current.map((item) => (item.read_at ? item : { ...item, read_at: now })));
+    } catch (error) {
+      console.error('标记已读失败:', error);
+    }
   };
 
   return (
@@ -75,7 +56,7 @@ export default function NotificationsPage() {
           <p className="sig-index">NOTIFICATIONS</p>
           <h1 className="sig-serif mt-2 text-balance text-[clamp(1.6rem,2.6vw,2.2rem)] leading-tight">通知中心</h1>
           <p className="mt-3 max-w-[42em] text-sm leading-7 text-muted-foreground text-pretty">
-            汇总「我的文章收到的新评论」和「别人对我评论的回复」。通知只记录最近 30 条，已读状态保存在本机浏览器。
+            汇总「我的文章收到的新评论」和「别人对我评论的回复」。通知保存在数据库里，已读状态跟着账号走，换设备也一致。
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-4">
@@ -101,7 +82,7 @@ export default function NotificationsPage() {
       ) : items.length ? (
         <ul className="mt-8 divide-y divide-border border-y border-border">
           {items.map((item) => {
-            const isUnread = !seenAt || item.created_at > seenAt;
+            const isUnread = !item.read_at;
             return (
               <li key={`${item.kind}-${item.id}`} className="py-5">
                 <div className="flex flex-wrap items-baseline gap-3 text-xs text-muted-foreground">

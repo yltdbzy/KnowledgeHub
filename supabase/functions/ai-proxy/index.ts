@@ -4,6 +4,7 @@
 // 部署：supabase functions deploy ai-proxy；supabase secrets set AI_API_KEY=你的key
 // 可选 secrets：AI_BASE_URL、AI_MODEL、AI_DAILY_LIMIT（默认 100 次/人/天）、AI_EMBEDDING_MODEL、ALLOWED_ORIGIN
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { EMBEDDING_DIMENSIONS, resolveEmbeddingDimensions } from './embedding-dimensions.ts';
 
 declare const Deno: {
   env: { get: (key: string) => string | undefined };
@@ -95,7 +96,14 @@ Deno.serve(async (request: Request) => {
   const raw = await request.text();
   if (raw.length > MAX_BODY_BYTES) return json({ error: 'body too large' }, 413);
 
-  let body: { kind?: string; messages?: unknown; input?: unknown; temperature?: unknown; max_tokens?: unknown };
+  let body: {
+    kind?: string;
+    messages?: unknown;
+    input?: unknown;
+    dimensions?: unknown;
+    temperature?: unknown;
+    max_tokens?: unknown;
+  };
   try {
     body = JSON.parse(raw);
   } catch {
@@ -110,6 +118,14 @@ Deno.serve(async (request: Request) => {
   if (kind === 'chat' && !chat) return badRequest('invalid messages');
   if (kind === 'embeddings' && !inputs) return badRequest('invalid input');
   if (kind === 'embeddings' && !EMBEDDING_MODEL) return badRequest('embeddings not configured');
+
+  // 维度在扣配额前解析：非法值不消耗额度，也不会把无效参数发给上游
+  let dimensions = EMBEDDING_DIMENSIONS;
+  if (kind === 'embeddings') {
+    const resolved = resolveEmbeddingDimensions(body.dimensions);
+    if (resolved === null) return badRequest('invalid dimensions');
+    dimensions = resolved;
+  }
 
   const supabase = createClient(
     Deno.env.get('SUPABASE_URL') as string,
@@ -129,7 +145,7 @@ Deno.serve(async (request: Request) => {
 
   const payload =
     kind === 'embeddings'
-      ? { model: EMBEDDING_MODEL, input: inputs }
+      ? { model: EMBEDDING_MODEL, input: inputs, dimensions }
       : { model: MODEL, temperature, messages: chat, ...(maxTokens ? { max_tokens: maxTokens } : {}) };
 
   let upstream: Response;

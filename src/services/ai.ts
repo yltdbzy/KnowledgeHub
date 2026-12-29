@@ -439,6 +439,9 @@ async function callChat(
   return content;
 }
 
+/** 与数据库 vector(1024) 及索引设计保持一致；智谱 embedding-3 支持 256/512/1024/2048 */
+const EMBEDDING_DIMENSIONS = 1024;
+
 async function callEmbeddings(
   inputs: string[],
   config: AiConfig,
@@ -456,8 +459,12 @@ async function callEmbeddings(
         Authorization: viaProxy ? await proxyAuthorization(requestId) : `Bearer ${config.apiKey}`,
       },
       body: viaProxy
-        ? JSON.stringify({ kind: 'embeddings', input: inputs })
-        : JSON.stringify({ model: config.embeddingModel, input: inputs }),
+        ? JSON.stringify({ kind: 'embeddings', input: inputs, dimensions: EMBEDDING_DIMENSIONS })
+        : JSON.stringify({
+            model: config.embeddingModel,
+            input: inputs,
+            dimensions: EMBEDDING_DIMENSIONS,
+          }),
     },
     timeoutMs,
     requestId,
@@ -468,18 +475,47 @@ async function callEmbeddings(
       requestId,
     });
   }
-  const payload = (await response.json()) as { data?: { embedding: number[] }[] };
-  const vectors = (payload.data ?? []).map((item) => item.embedding);
+  const payload = (await response.json()) as {
+    data?: { embedding?: number[]; index?: number }[];
+  };
   try {
-    // 维度/条数不一致直接报错：不再让余弦相似度按最短长度静默截断
-    assertEmbeddingMatrix(vectors, inputs.length);
+    const rows = payload.data ?? [];
+    if (rows.length !== inputs.length) {
+      throw new AiRequestError('bad_embedding', `向量条数不符：期望 ${inputs.length}，实际 ${rows.length}`);
+    }
+
+    // 服务端可能乱序返回：必须按 data[].index 回填；批量缺 index 直接报错，避免静默错位
+    const ordered: (number[] | undefined)[] = new Array(inputs.length);
+    for (const [position, item] of rows.entries()) {
+      let index = -1;
+      if (typeof item.index === 'number' && Number.isInteger(item.index)) index = item.index;
+      else if (rows.length === 1) index = 0;
+      if (index < 0 || index >= inputs.length) {
+        throw new AiRequestError(
+          'bad_embedding',
+          `第 ${position + 1} 条向量缺少有效 index（${String(item.index)}）`,
+        );
+      }
+      if (ordered[index]) {
+        throw new AiRequestError('bad_embedding', `向量 index 重复：${index}`);
+      }
+      ordered[index] = item.embedding;
+    }
+
+    const { vectors, dimension } = assertEmbeddingMatrix(ordered, inputs.length);
+    if (dimension !== EMBEDDING_DIMENSIONS) {
+      throw new AiRequestError(
+        'bad_embedding',
+        `向量维度不符：期望 ${EMBEDDING_DIMENSIONS}，实际 ${dimension}`,
+      );
+    }
+    return vectors;
   } catch (error) {
     if (error instanceof AiRequestError) {
       throw new AiRequestError(error.kind, error.message, { requestId });
     }
     throw error;
   }
-  return vectors;
 }
 
 export interface EmbeddingProbeResult {

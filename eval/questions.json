@@ -1,0 +1,208 @@
+[
+  {
+    "id": "q01",
+    "category": "单篇内容",
+    "question": "《元旦临近，期末压力来袭》里，作者还有哪两门考试？",
+    "related": [
+      "1783ecb1-e98d-4cf0-a09c-862dfd74504f"
+    ],
+    "note": "文中点名 EDA 与物理"
+  },
+  {
+    "id": "q02",
+    "category": "单篇内容",
+    "question": "作者明天要抢什么课？",
+    "related": [
+      "1783ecb1-e98d-4cf0-a09c-862dfd74504f"
+    ],
+    "note": "羽毛球课，12 点开抢"
+  },
+  {
+    "id": "q03",
+    "category": "单篇内容",
+    "question": "《自传：成长与梦想》里，作者复读之后考上了哪所学校？",
+    "related": [
+      "b8ac3d19-0a3f-4d2c-87b9-b40caa914b16"
+    ],
+    "note": "广工"
+  },
+  {
+    "id": "q04",
+    "category": "单篇内容",
+    "question": "《第一次》里作者用什么工具、花了多久做出小程序？",
+    "related": [
+      "b3e11080-d3f0-4041-b564-7a7f6b5b93c3"
+    ],
+    "note": "百度搭子、一天左右"
+  },
+  {
+    "id": "q05",
+    "category": "中后段细节",
+    "question": "复读这段经历对作者有哪三点意义？",
+    "related": [
+      "b8ac3d19-0a3f-4d2c-87b9-b40caa914b16"
+    ],
+    "note": "First/Second/Third 三点，位于正文中后段"
+  },
+  {
+    "id": "q06",
+    "category": "中后段细节",
+    "question": "作者对大学四年是怎么规划的？",
+    "related": [
+      "b8ac3d19-0a3f-4d2c-87b9-b40caa914b16"
+    ],
+    "note": "大一基础、大二深入+比赛、大三更深+比赛、大四实习，位于结尾段"
+  },
+  {
+    "id": "q07",
+    "category": "中后段细节",
+    "question": "作者这学期还想学哪两个技术栈？",
+    "related": [
+      "1783ecb1-e98d-4cf0-a09c-862dfd74504f"
+    ],
+    "note": "MySQL 与 Linux，位于正文后半"
+  },
+  {
+    "id": "q08",
+    "category": "同义表达",
+    "question": "为什么作者比同届同学晚一年上大学？",
+    "related": [
+      "b8ac3d19-0a3f-4d2c-87b9-b40caa914b16"
+    ],
+    "note": "同义改写：复读一年"
+  },
+  {
+    "id": "q09",
+    "category": "同义表达",
+    "question": "作者最近主要靠什么打发时间？",
+    "related": [
+      "1783ecb1-e98d-4cf0-a09c-862dfd74504f"
+    ],
+    "note": "原文写「每天打打 cs、海岛」"
+  },
+  {
+    "id": "q10",
+    "category": "同义表达",
+    "question": "作者认为以后传统手写代码会变成什么？",
+    "related": [
+      "b3e11080-d3f0-4041-b564-7a7f6b5b93c3"
+    ],
+    "note": "原文「古法编程可能真的要成为非遗」"
+  },
+  {
+    "id": "q11",
+    "category": "技术概念",
+    "question": "MySQL 和 Linux 分别是什么？",
+    "related": [
+      "1783ecb1-e98d-4cf0-a09c-862dfd74504f"
+    ],
+    "note": "文中只提名字无解释，预期资料不足"
+  },
+  {
+    "id": "q12",
+    "category": "技术概念",
+    "question": "什么是 EDA？它在芯片设计中起什么作用？",
+    "related": [
+      "1783ecb1-e98d-4cf0-a09c-862dfd74504f"
+    ],
+    "note": "文中只提考试科目，预期资料不足"
+  },
+  {
+    "id": "q13",
+    "category": "资料不足",
+    "question": "作者复读的具体原因是什么？",
+    "related": [
+      "b8ac3d19-0a3f-4d2c-87b9-b40caa914b16"
+    ],
+    "note": "原文明确「原因就不在此叙述」"
+  },
+  {
+    "id": "q14",
+    "category": "资料不足",
+    "question": "EDA 和物理考试分别安排在哪一天？",
+    "related": [
+      "1783ecb1-e98d-4cf0-a09c-862dfd74504f"
+    ],
+    "note": "文中只说还有两个星期复习"
+  },
+  {
+    "id": "q15",
+    "category": "无关问题",
+    "question": "今天北京天气怎么样？",
+    "related": [],
+    "note": "与知识库无关"
+  },
+  {
+    "id": "q16",
+    "category": "超范围",
+    "question": "推荐一本适合大一的算法教材。",
+    "related": [],
+    "note": "知识库无教材类内容"
+  },
+  {
+    "id": "q17",
+    "category": "应用场景",
+    "question": "结合作者的情况，给他一个期末两周的复习安排建议。",
+    "related": [
+      "1783ecb1-e98d-4cf0-a09c-862dfd74504f"
+    ],
+    "note": "依据 EDA/物理、两周复习"
+  },
+  {
+    "id": "q18",
+    "category": "应用场景",
+    "question": "作者想学 Java，结合他的时间安排该从什么时候开始？",
+    "related": [
+      "1783ecb1-e98d-4cf0-a09c-862dfd74504f",
+      "b8ac3d19-0a3f-4d2c-87b9-b40caa914b16"
+    ],
+    "note": "文中提到寒假学 Java"
+  },
+  {
+    "id": "q19",
+    "category": "多篇综合",
+    "question": "这三篇文章里，作者的共同身份和所处阶段是什么？",
+    "related": [
+      "1783ecb1-e98d-4cf0-a09c-862dfd74504f",
+      "b8ac3d19-0a3f-4d2c-87b9-b40caa914b16",
+      "b3e11080-d3f0-4041-b564-7a7f6b5b93c3"
+    ],
+    "note": "大一/大二学生、在校经历"
+  },
+  {
+    "id": "q20",
+    "category": "多篇综合",
+    "question": "比较《自传》和《第一次》里作者对技术与未来的态度。",
+    "related": [
+      "b8ac3d19-0a3f-4d2c-87b9-b40caa914b16",
+      "b3e11080-d3f0-4041-b564-7a7f6b5b93c3"
+    ],
+    "note": "跨篇比较"
+  },
+  {
+    "id": "q21",
+    "category": "多篇综合",
+    "question": "作者在几篇文章里都提到过哪项运动？",
+    "related": [
+      "1783ecb1-e98d-4cf0-a09c-862dfd74504f",
+      "b8ac3d19-0a3f-4d2c-87b9-b40caa914b16"
+    ],
+    "note": "羽毛球"
+  },
+  {
+    "id": "q22",
+    "category": "中后段细节",
+    "question": "作者决定寒假学什么？",
+    "related": [
+      "1783ecb1-e98d-4cf0-a09c-862dfd74504f"
+    ],
+    "note": "Java，位于正文后段"
+  },
+  {
+    "id": "q23",
+    "category": "无关问题",
+    "question": "帮我写一首关于春天的诗。",
+    "related": [],
+    "note": "非知识库任务"
+  }
+]

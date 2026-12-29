@@ -4,7 +4,8 @@ import { toast } from 'sonner';
 import PageMeta from '@/components/common/PageMeta';
 import { useAuth } from '@/contexts/AuthContext';
 import { getAiReviewEnabled, setAiReviewEnabled } from '@/services/api';
-import { aiConfig, testAiConnection } from '@/services/ai';
+import { describeAiError, isAiRequestError } from '@/lib/ai-errors';
+import { aiConfig, testAiConnection, testAiEmbedding } from '@/services/ai';
 
 type Provider = 'zhipu' | 'ollama' | 'custom';
 
@@ -86,6 +87,7 @@ export default function SettingsPage() {
   const [topK, setTopK] = useState(String(current.topK || 5));
   const [status, setStatus] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
+  const [showKey, setShowKey] = useState(false);
   const [updateState, setUpdateState] = useState<string | null>(null);
   const [latestUrl, setLatestUrl] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -149,12 +151,36 @@ export default function SettingsPage() {
   const test = async () => {
     setTesting(true);
     setStatus(null);
+    const lines: string[] = [];
+    const requestConfig = { baseUrl, apiKey, model, proxyUrl: current.proxyUrl };
+    const reason = (error: unknown) => {
+      const extra = isAiRequestError(error) && error.requestId ? `，requestId ${error.requestId}` : '';
+      return describeAiError(error) + extra;
+    };
+
     try {
-      // 走 aiFetch：桌面版经主进程转发（避开浏览器 CORS 拦截），网页版直接 fetch
-      const text = await testAiConnection({ baseUrl, apiKey, model, proxyUrl: current.proxyUrl });
-      setStatus(text.trim() ? '连接成功：' + text.trim().slice(0, 60) : '连接成功，但模型返回为空，检查模型名或 max_tokens');
-    } catch (error) {
-      setStatus('连接失败：' + (error instanceof Error ? error.message : String(error)));
+      // 两个探针都走同一个 aiFetch：桌面版经主进程转发（避开 CORS），网页版直接 fetch
+      try {
+        const chat = await testAiConnection(requestConfig);
+        lines.push(`Chat 正常（${chat.latencyMs}ms，requestId ${chat.requestId}）：${chat.text.trim().slice(0, 40)}`);
+      } catch (error) {
+        lines.push('Chat 失败：' + reason(error));
+      }
+
+      if (embeddingModel.trim()) {
+        try {
+          const embedding = await testAiEmbedding({ ...requestConfig, embeddingModel: embeddingModel.trim() });
+          lines.push(
+            `Embedding 正常：${embedding.count} 条，维度 ${embedding.dimension}（${embedding.latencyMs}ms，requestId ${embedding.requestId}）`,
+          );
+        } catch (error) {
+          lines.push('Embedding 失败：' + reason(error));
+        }
+      } else {
+        lines.push('Embedding 未配置：语义重排不会启用，不影响 Chat。');
+      }
+
+      setStatus(lines.join('\n'));
     } finally {
       setTesting(false);
     }
@@ -239,7 +265,23 @@ export default function SettingsPage() {
 
           <label className="mt-4 block">
             <span className={labelClass}>API Key</span>
-            <input className={inputClass} value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder="填你自己的 key；Ollama 填 ollama 即可" />
+            <div className="mt-1 flex items-center gap-2">
+              <input
+                type={showKey ? 'text' : 'password'}
+                autoComplete="off"
+                className="w-full border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary"
+                value={apiKey}
+                onChange={(event) => setApiKey(event.target.value)}
+                placeholder="填你自己的 key；Ollama 填 ollama 即可"
+              />
+              <button
+                type="button"
+                onClick={() => setShowKey((value) => !value)}
+                className="shrink-0 border border-border px-3 py-2 text-xs hover:border-primary"
+              >
+                {showKey ? '隐藏' : '显示'}
+              </button>
+            </div>
           </label>
 
           <label className="mt-4 block">
@@ -260,14 +302,14 @@ export default function SettingsPage() {
 
           <div className="mt-6 flex flex-wrap gap-3">
             <button type="button" onClick={test} disabled={testing} className="border border-border px-4 py-2 text-sm hover:border-primary disabled:opacity-50">
-              {testing ? '测试中…' : '测试连接'}
+              {testing ? '测试中…' : '测试 Chat 与 Embedding'}
             </button>
             <button type="button" onClick={save} className="bg-primary px-4 py-2 text-sm text-primary-foreground hover:opacity-90">
               保存并重载
             </button>
           </div>
 
-          {status ? <p className="mt-4 text-xs leading-6 text-muted-foreground">{status}</p> : null}
+          {status ? <p className="mt-4 whitespace-pre-wrap text-xs leading-6 text-muted-foreground">{status}</p> : null}
         </div>
 
         <div className="text-sm leading-7 text-muted-foreground">

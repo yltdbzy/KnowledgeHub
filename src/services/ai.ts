@@ -1,5 +1,6 @@
 import { supabase } from '@/db/supabase';
 import { sanitizeCitations } from '@/lib/ai-answer';
+import { AiRequestError, assertEmbeddingMatrix, describeAiError, kindFromStatus } from '@/lib/ai-errors';
 import { buildReviewDigest } from '@/lib/review';
 import {
   cosine,
@@ -220,6 +221,13 @@ async function fetchCorpus(question: string, candidateLimit = CANDIDATE_LIMIT): 
 
 const REQUEST_TIMEOUT_MS = 60_000;
 
+/** 每次调用生成一个短 id：日志里能对上具体一次请求，且不含任何凭据 */
+function newRequestId(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID().slice(0, 8)
+    : Math.random().toString(36).slice(2, 10);
+}
+
 /** 带超时的 fetch：本地模型首字较慢，超时后交给上层降级，避免页面一直转圈 */
 async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response> {
   const controller = new AbortController();
@@ -254,19 +262,55 @@ interface AiFetchResult {
  *   直连智谱等接口会被浏览器跨域（CORS）拦截并报 Failed to fetch，主进程（Node）没有这个限制；
  * - 网页版：保持原来的 fetch。
  */
-async function aiFetch(url: string, init: AiFetchInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<AiFetchResult> {
+async function aiFetch(
+  url: string,
+  init: AiFetchInit,
+  timeoutMs = REQUEST_TIMEOUT_MS,
+  requestId = newRequestId(),
+): Promise<AiFetchResult> {
+  const started = Date.now();
+  const method = init.method ?? 'POST';
+  let host = '';
+  let path = '';
+  try {
+    const parsed = new URL(url);
+    host = parsed.host;
+    path = parsed.pathname;
+  } catch {
+    host = url.slice(0, 40);
+  }
+  /** 只记录主机、路径、状态与耗时；header 里的 key / token 一律不入日志 */
+  const log = (status: number, kind?: string) => {
+    const line = JSON.stringify({
+      requestId,
+      host,
+      path,
+      method,
+      status,
+      ms: Date.now() - started,
+      ...(kind ? { kind } : {}),
+    });
+    if (kind) console.warn('[ai]', line);
+    else console.info('[ai]', line);
+  };
+
   const desktop = typeof window === 'undefined' ? undefined : window.khDesktop;
   if (desktop && typeof desktop.aiRequest === 'function') {
     const result = await desktop.aiRequest({
       url,
-      method: init.method ?? 'POST',
+      method,
       headers: init.headers ?? {},
       body: init.body ?? '',
       timeoutMs,
     });
-    if (!result.ok) throw new Error(result.error || '网络请求失败');
+    if (!result.ok) {
+      const kind = /超时|timeout/i.test(result.error ?? '') ? 'timeout' : 'network';
+      log(0, kind);
+      throw new AiRequestError(kind, result.error || '网络请求失败', { requestId });
+    }
     const status = result.status ?? 0;
     const text = result.body ?? '';
+    log(status, status >= 400 ? kindFromStatus(status) : undefined);
     return {
       ok: status >= 200 && status < 300,
       status,
@@ -274,89 +318,202 @@ async function aiFetch(url: string, init: AiFetchInit, timeoutMs = REQUEST_TIMEO
         try {
           return JSON.parse(text) as unknown;
         } catch {
-          throw new Error('返回内容不是合法 JSON');
+          throw new AiRequestError('invalid_json', '返回内容不是合法 JSON', { requestId });
         }
       },
     };
   }
 
-  const response = await fetchWithTimeout(url, { ...init, method: init.method ?? 'POST' }, timeoutMs);
-  return { ok: response.ok, status: response.status, json: () => response.json() };
+  try {
+    const response = await fetchWithTimeout(url, { ...init, method }, timeoutMs);
+    log(response.status, response.ok ? undefined : kindFromStatus(response.status));
+    return {
+      ok: response.ok,
+      status: response.status,
+      json: async () => {
+        try {
+          return (await response.json()) as unknown;
+        } catch {
+          throw new AiRequestError('invalid_json', '返回内容不是合法 JSON', { requestId });
+        }
+      },
+    };
+  } catch (error) {
+    if (error instanceof AiRequestError) throw error;
+    const kind = error instanceof Error && /超时/.test(error.message) ? 'timeout' : 'network';
+    log(0, kind);
+    throw new AiRequestError(kind, error instanceof Error ? error.message : '网络请求失败', {
+      requestId,
+      cause: error,
+    });
+  }
 }
 
-/** 「测试连接」用：发一句最短的确认，返回模型回复文本（设置页与生成回答共用同一出口） */
+export interface AiProbeResult {
+  text: string;
+  latencyMs: number;
+  requestId: string;
+}
+
+/** 「测试连接」用：发一句最短的确认，返回回复文本、耗时与 requestId（与生成回答共用同一出口） */
 export async function testAiConnection(input: {
   baseUrl: string;
   apiKey: string;
   model: string;
   proxyUrl?: string;
-}): Promise<string> {
+  timeoutMs?: number;
+}): Promise<AiProbeResult> {
+  const requestId = newRequestId();
+  const started = Date.now();
   const viaProxy = Boolean(input.proxyUrl);
   const endpoint = viaProxy ? String(input.proxyUrl) : input.baseUrl.replace(/\/$/, '') + '/chat/completions';
-  const response = await aiFetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: viaProxy ? await proxyAuthorization() : 'Bearer ' + input.apiKey,
+  const response = await aiFetch(
+    endpoint,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: viaProxy ? await proxyAuthorization(requestId) : 'Bearer ' + input.apiKey,
+      },
+      body: JSON.stringify({
+        model: input.model,
+        messages: [{ role: 'user', content: '用一句话确认你在正常工作' }],
+        max_tokens: 32,
+      }),
     },
-    body: JSON.stringify({
-      model: input.model,
-      messages: [{ role: 'user', content: '用一句话确认你在正常工作' }],
-      max_tokens: 32,
-    }),
-  });
-  if (!response.ok) throw new Error('HTTP ' + response.status);
+    input.timeoutMs ?? REQUEST_TIMEOUT_MS,
+    requestId,
+  );
+  if (!response.ok) {
+    throw new AiRequestError(kindFromStatus(response.status), 'HTTP ' + response.status, {
+      status: response.status,
+      requestId,
+    });
+  }
   const payload = (await response.json()) as { choices?: { message?: { content?: string } }[] };
-  return payload.choices?.[0]?.message?.content ?? '';
+  const text = payload.choices?.[0]?.message?.content ?? '';
+  if (!text.trim()) throw new AiRequestError('empty', '模型返回为空', { requestId });
+  return { text, latencyMs: Date.now() - started, requestId };
 }
 
 /** 代理模式用登录态换访问权：key 只在服务端，浏览器拿不到 */
-async function proxyAuthorization(): Promise<string> {
+async function proxyAuthorization(requestId?: string): Promise<string> {
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
-  if (!token) throw new Error('服务端代理模式需要先登录');
+  if (!token) throw new AiRequestError('unauthorized', '服务端代理模式需要先登录', { requestId });
   return 'Bearer ' + token;
 }
 
-async function callChat(messages: { role: 'system' | 'user'; content: string }[], config: AiConfig): Promise<string> {
+async function callChat(
+  messages: { role: 'system' | 'user'; content: string }[],
+  config: AiConfig,
+  requestId = newRequestId(),
+): Promise<string> {
   const viaProxy = Boolean(config.proxyUrl);
   const endpoint = viaProxy ? config.proxyUrl : config.baseUrl + '/chat/completions';
-  const response = await aiFetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: viaProxy ? await proxyAuthorization() : 'Bearer ' + config.apiKey,
+  const response = await aiFetch(
+    endpoint,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: viaProxy ? await proxyAuthorization(requestId) : 'Bearer ' + config.apiKey,
+      },
+      body: viaProxy
+        ? JSON.stringify({ messages, temperature: 0.2 })
+        : JSON.stringify({ model: config.model, temperature: 0.2, messages }),
     },
-    body: viaProxy
-      ? JSON.stringify({ messages, temperature: 0.2 })
-      : JSON.stringify({ model: config.model, temperature: 0.2, messages }),
-  });
+    REQUEST_TIMEOUT_MS,
+    requestId,
+  );
 
   if (!response.ok) {
-    throw new Error(`模型服务返回 ${response.status}`);
+    throw new AiRequestError(kindFromStatus(response.status), `模型服务返回 ${response.status}`, {
+      status: response.status,
+      requestId,
+    });
   }
   const payload = (await response.json()) as { choices?: { message?: { content?: string } }[] };
   const content = payload.choices?.[0]?.message?.content?.trim();
-  if (!content) throw new Error('模型没有返回内容');
+  if (!content) throw new AiRequestError('empty', '模型没有返回内容', { requestId });
   return content;
 }
 
-async function callEmbeddings(inputs: string[], config: AiConfig): Promise<number[][]> {
+async function callEmbeddings(
+  inputs: string[],
+  config: AiConfig,
+  requestId = newRequestId(),
+  timeoutMs = REQUEST_TIMEOUT_MS,
+): Promise<number[][]> {
   const viaProxy = Boolean(config.proxyUrl);
   const endpoint = viaProxy ? config.proxyUrl : `${config.baseUrl}/embeddings`;
-  const response = await aiFetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: viaProxy ? await proxyAuthorization() : `Bearer ${config.apiKey}`,
+  const response = await aiFetch(
+    endpoint,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: viaProxy ? await proxyAuthorization(requestId) : `Bearer ${config.apiKey}`,
+      },
+      body: viaProxy
+        ? JSON.stringify({ kind: 'embeddings', input: inputs })
+        : JSON.stringify({ model: config.embeddingModel, input: inputs }),
     },
-    body: viaProxy
-      ? JSON.stringify({ kind: 'embeddings', input: inputs })
-      : JSON.stringify({ model: config.embeddingModel, input: inputs }),
-  });
-  if (!response.ok) throw new Error(`向量服务返回 ${response.status}`);
+    timeoutMs,
+    requestId,
+  );
+  if (!response.ok) {
+    throw new AiRequestError(kindFromStatus(response.status), `向量服务返回 ${response.status}`, {
+      status: response.status,
+      requestId,
+    });
+  }
   const payload = (await response.json()) as { data?: { embedding: number[] }[] };
-  return (payload.data ?? []).map((item) => item.embedding);
+  const vectors = (payload.data ?? []).map((item) => item.embedding);
+  try {
+    // 维度/条数不一致直接报错：不再让余弦相似度按最短长度静默截断
+    assertEmbeddingMatrix(vectors, inputs.length);
+  } catch (error) {
+    if (error instanceof AiRequestError) {
+      throw new AiRequestError(error.kind, error.message, { requestId });
+    }
+    throw error;
+  }
+  return vectors;
+}
+
+export interface EmbeddingProbeResult {
+  count: number;
+  dimension: number;
+  latencyMs: number;
+  requestId: string;
+}
+
+/** 「测试向量」用：只发一句自检文本，校验条数与维度（不写库、不落盘） */
+export async function testAiEmbedding(input: {
+  baseUrl: string;
+  apiKey: string;
+  embeddingModel: string;
+  proxyUrl?: string;
+  timeoutMs?: number;
+}): Promise<EmbeddingProbeResult> {
+  const requestId = newRequestId();
+  const started = Date.now();
+  const config: AiConfig = {
+    baseUrl: input.baseUrl,
+    apiKey: input.apiKey,
+    model: '',
+    embeddingModel: input.embeddingModel,
+    topK: 5,
+    proxyUrl: input.proxyUrl ?? '',
+  };
+  const vectors = await callEmbeddings(['KnowledgeHub 向量自检'], config, requestId, input.timeoutMs);
+  return {
+    count: vectors.length,
+    dimension: vectors[0]?.length ?? 0,
+    latencyMs: Date.now() - started,
+    requestId,
+  };
 }
 
 /** 语义重排（可选）：把词法候选与问题一起向量化，按余弦相似度融合排序 */
@@ -535,12 +692,12 @@ export async function askKnowledge(question: string, options: { topK?: number } 
       notice: noticeParts.join(''),
     };
   } catch (error) {
-    console.error('大模型调用失败:', error);
+    console.error('大模型调用失败:', describeAiError(error), error);
     return {
       mode: 'retrieval',
       answer: retrievalExcerpt(ranked, trimmed),
       sources,
-      notice: '大模型调用失败，已退回为检索结果摘录；请检查 VITE_AI_* 配置或额度。',
+      notice: `大模型调用失败（${describeAiError(error)}），已退回为检索结果摘录。`,
     };
   }
 }

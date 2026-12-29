@@ -46,12 +46,22 @@ vi .env            # 填入 VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY
 | `VITE_SUPABASE_URL` | 是 | Supabase 项目地址 |
 | `VITE_SUPABASE_ANON_KEY` | 是 | anon key（可公开，但仍受 RLS 限制） |
 | `VITE_AI_BASE_URL` | 否 | OpenAI 兼容接口地址，如 `https://api.openai.com/v1` |
-| `VITE_AI_API_KEY` | 否 | 对应密钥；不配置则只做检索 |
+| `VITE_AI_API_KEY` | 否 | **会进入前端产物，禁止用于公开部署**，见下方警告 |
+| `VITE_AI_PROXY_URL` | 否（生产推荐） | 服务端代理地址（`ai-proxy` Edge Function），配置后前端不持有 Key |
 | `VITE_AI_MODEL` | 否 | 对话模型名 |
 | `VITE_AI_EMBEDDING_MODEL` | 否 | 向量模型名，用于语义重排 |
 | `VITE_AI_TOP_K` | 否 | 每次回答携带的片段数，默认 5 |
 
 这些值在构建期被内联进 JS，改完必须重新构建镜像。
+
+> **安全警告：`VITE_AI_API_KEY` 会进入前端构建产物，禁止用于公开部署。**
+>
+> 所有 `VITE_*` 变量都在构建期被内联进 JS。配置了 `VITE_AI_API_KEY` 的镜像或安装包，任何人都能从浏览器资源或 `app.asar` 中直接取出明文 Key 与接口地址，等同于公开泄露。
+>
+> - 该变量只适用于**个人本地开发**或**受控的本地构建**（自己电脑上的 `npm run dev`、自用桌面安装包），不适合同一构建对外提供服务。
+> - 生产/公网环境请使用**服务端代理**：部署 `ai-proxy` Edge Function，用 `supabase secrets set AI_API_KEY=…` 保存密钥，前端只配置 `VITE_AI_PROXY_URL`，构建产物中不出现任何模型 Key。
+> - 若曾用 Key 构建并对外发布过，应视为密钥已泄露：立即在服务商后台轮换 Key，再重新构建部署。
+> - 发布前自检：`grep -rIl "bigmodel\|sk-" dist/` 无命中；桌面版可 `npx asar list desktop/release/win-unpacked/resources/app.asar | head` 确认没有异常文件。
 
 ## 4. 用 Docker Compose 部署
 

@@ -12,6 +12,9 @@ import {
   findUnsupportedDefinitionSentences,
   hasDefinitionEvidence,
 } from '@/lib/ai-evidence';
+import { buildTimeGroundingHint } from '@/lib/ai-time-grounding';
+
+export { buildTimeGroundingHint };
 import { AiRequestError, assertEmbeddingMatrix, describeAiError, kindFromStatus } from '@/lib/ai-errors';
 import { buildReviewDigest } from '@/lib/review';
 import {
@@ -663,43 +666,6 @@ export async function generateArticleReview(input: ArticleReviewInput): Promise<
     console.warn('AI 点评生成失败，退回规则版：', error);
     return (fallback + '（模型调用失败，已退回基础点评）').slice(0, 480);
   }
-}
-
-const TIME_ASK_PATTERN = /什么时候|何时|几号|哪天|哪一天/;
-const START_STATUS_PATTERN =
-  /(?:是不是|是否)[^。？?！!\n]{0,12}(?:已经开始|已经|开始)|已经[^。？?！!\n]{0,16}(?:吗|没有|没|了没)|开始了(?:吗|没有|没)/;
-const EXPLICIT_DATE_PATTERN =
-  /\d{4}\s*年(?:\s*\d{1,2}\s*月)?(?:\s*\d{1,2}\s*[日号])?|\d{1,2}\s*月\s*\d{1,2}\s*[日号]|\d{1,2}\s*月|\d{1,2}\s*[日号]/;
-const ACTUAL_START_EVIDENCE =
-  /(?:已经|已)[^。！？；\n]{0,8}(?:开始|在学|学习|学了)|已开始|正在[^。！？；\n]{0,4}(?:学习|学)|开始了|现已(?:在学|开始)/;
-
-/**
- * 时间/计划类问题的针对性提示（纯函数）：
- * - 资料有明确日期 → 允许按原文回答该日期；
- * - 资料只说计划/打算 → 要求区分“计划”与“已经开始”；
- * - 资料没有给出具体时间 → 要求说明“资料没有提供具体时间”，同时回答资料明确写到的部分，
- *   不得把“寒假”等时间词改写成其他节假日或具体日期。
- */
-export function buildTimeGroundingHint(question: string, sourceText: string): string | null {
-  const q = (question ?? '').trim();
-  if (!q) return null;
-  const asksStatus = START_STATUS_PATTERN.test(q);
-  const asksTime = TIME_ASK_PATTERN.test(q);
-  if (!asksStatus && !asksTime) return null;
-
-  if (asksStatus) {
-    if (ACTUAL_START_EVIDENCE.test(sourceText)) {
-      return '资料已明确说明实际是否已经开始（如“已经开始”），请按资料原文回答，不要否认或改成其他状态。';
-    }
-    return '资料只提到计划/打算/安排，没有说明已经开始；回答必须区分“计划”与“已经发生”，不得把计划说成已经开始，并说明资料未说明是否已开始。';
-  }
-
-  const dateMatch = sourceText.match(EXPLICIT_DATE_PATTERN);
-  if (dateMatch) {
-    const date = dateMatch[0].replace(/\s+/g, ' ').trim();
-    return `资料明确写到了具体时间“${date}”，请按资料原文回答这个时间，不得判为资料不足，也不要改成其他日期。`;
-  }
-  return '资料没有提供具体开始时间/日期：只能回答资料明确写到的安排或事实，并直接说明资料没有提供具体时间；不得把资料中的时间词改写成其他节假日或具体日期（如把“寒假”写成“元旦/元旦假期”），不得补充资料中不存在的节假日或具体日期，也不要因此把整题拒答。';
 }
 
 const REWRITE_SYSTEM_PROMPT =

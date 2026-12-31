@@ -1,5 +1,17 @@
 import { supabase } from '@/db/supabase';
-import { sanitizeCitations } from '@/lib/ai-answer';
+import {
+  buildAnswerNotice,
+  findPossibleMisattributions,
+  resolveRefusalKind,
+  sanitizeCitations,
+} from '@/lib/ai-answer';
+import { detectAskIntent } from '@/lib/ai-intent';
+import {
+  buildModelSourceText,
+  detectDefinitionQuestion,
+  findUnsupportedDefinitionSentences,
+  hasDefinitionEvidence,
+} from '@/lib/ai-evidence';
 import { AiRequestError, assertEmbeddingMatrix, describeAiError, kindFromStatus } from '@/lib/ai-errors';
 import { buildReviewDigest } from '@/lib/review';
 import {
@@ -653,6 +665,97 @@ export async function generateArticleReview(input: ArticleReviewInput): Promise<
   }
 }
 
+const TIME_ASK_PATTERN = /什么时候|何时|几号|哪天|哪一天/;
+const START_STATUS_PATTERN =
+  /(?:是不是|是否)[^。？?！!\n]{0,12}(?:已经开始|已经|开始)|已经[^。？?！!\n]{0,16}(?:吗|没有|没|了没)|开始了(?:吗|没有|没)/;
+const EXPLICIT_DATE_PATTERN =
+  /\d{4}\s*年(?:\s*\d{1,2}\s*月)?(?:\s*\d{1,2}\s*[日号])?|\d{1,2}\s*月\s*\d{1,2}\s*[日号]|\d{1,2}\s*月|\d{1,2}\s*[日号]/;
+const ACTUAL_START_EVIDENCE =
+  /(?:已经|已)[^。！？；\n]{0,8}(?:开始|在学|学习|学了)|已开始|正在[^。！？；\n]{0,4}(?:学习|学)|开始了|现已(?:在学|开始)/;
+
+/**
+ * 时间/计划类问题的针对性提示（纯函数）：
+ * - 资料有明确日期 → 允许按原文回答该日期；
+ * - 资料只说计划/打算 → 要求区分“计划”与“已经开始”；
+ * - 资料没有给出具体时间 → 要求说明“资料没有提供具体时间”，同时回答资料明确写到的部分，
+ *   不得把“寒假”等时间词改写成其他节假日或具体日期。
+ */
+export function buildTimeGroundingHint(question: string, sourceText: string): string | null {
+  const q = (question ?? '').trim();
+  if (!q) return null;
+  const asksStatus = START_STATUS_PATTERN.test(q);
+  const asksTime = TIME_ASK_PATTERN.test(q);
+  if (!asksStatus && !asksTime) return null;
+
+  if (asksStatus) {
+    if (ACTUAL_START_EVIDENCE.test(sourceText)) {
+      return '资料已明确说明实际是否已经开始（如“已经开始”），请按资料原文回答，不要否认或改成其他状态。';
+    }
+    return '资料只提到计划/打算/安排，没有说明已经开始；回答必须区分“计划”与“已经发生”，不得把计划说成已经开始，并说明资料未说明是否已开始。';
+  }
+
+  const dateMatch = sourceText.match(EXPLICIT_DATE_PATTERN);
+  if (dateMatch) {
+    const date = dateMatch[0].replace(/\s+/g, ' ').trim();
+    return `资料明确写到了具体时间“${date}”，请按资料原文回答这个时间，不得判为资料不足，也不要改成其他日期。`;
+  }
+  return '资料没有提供具体开始时间/日期：只能回答资料明确写到的安排或事实，并直接说明资料没有提供具体时间；不得把资料中的时间词改写成其他节假日或具体日期（如把“寒假”写成“元旦/元旦假期”），不得补充资料中不存在的节假日或具体日期，也不要因此把整题拒答。';
+}
+
+const REWRITE_SYSTEM_PROMPT =
+  '你是检索查询改写助手。用户的问题在知识库中没有直接命中检索关键词。请根据提供的文章目录（标题、摘要与正文开头节选），把问题改写成 2-3 行中文检索关键词，每行一组，只输出关键词本身（不要编号、不要解释、不要回答问题）。' +
+  '要求：1）问题包含多个概念/方面时，每个概念或方面单独占一行（例如问“共同身份和所处阶段”，可分成“大一 大二 学生 大学生”和“在校 经历 复读”两行）；' +
+  '2）每行 2-5 个词，用空格分隔；' +
+  '3）可以补充文章目录里出现的同义词或更具体的词（例如问题说“运动”，文章写“羽毛球”，可输出“羽毛球 体育课”）；' +
+  '4）若目录里不同文章分别出现同一概念的不同具体词（如一篇写“大一”、另一篇写“大二”），请分别写进不同行，尽量让多篇文章都能被检索到。';
+
+function buildRewriteCatalog(corpus: KnowledgeDoc[]): string {
+  return corpus
+    .slice(0, 12)
+    .map((doc, index) => {
+      const summary = (doc.summary ?? '').replace(/\s+/g, ' ').slice(0, 80);
+      const body = stripMarkdown(doc.content ?? '')
+        .replace(/\s+/g, ' ')
+        .slice(0, 220);
+      return `${index + 1}. 《${doc.title}》\n摘要：${summary || '（无）'}\n节选：${body}`;
+    })
+    .join('\n');
+}
+
+/** 解析模型返回的改写检索词：每行一组，去掉编号/引号/空行，最多 3 组 */
+export function parseRewriteQueries(reply: string): string[] {
+  const queries: string[] = [];
+  for (const rawLine of (reply ?? '').split(/\r?\n/)) {
+    let line = rawLine.trim();
+    if (!line) continue;
+    line = line.replace(/^(?:检索词|关键词|改写|查询)\s*[:：]\s*/, '');
+    line = line.replace(/^(?:\d+[.、)）]|[-*•])\s*/, '');
+    line = line
+      .replace(/^["'“”‘’「」《》]+/, '')
+      .replace(/["'“”‘’「」《》]+$/, '')
+      .trim();
+    line = line.replace(/[。；;]+$/g, '').trim();
+    if (line.length < 2 || line.length > 50) continue;
+    if (!queries.includes(line)) queries.push(line);
+    if (queries.length >= 3) break;
+  }
+  return queries;
+}
+
+/** 合并多组改写检索词的 BM25 结果：按文档 id 去重，保留每篇最高分，再按分数排序 */
+function mergeRankedDocs(groups: RankedDoc[][], limit: number): RankedDoc[] {
+  const best = new Map<string, RankedDoc>();
+  for (const group of groups) {
+    for (const item of group) {
+      const existing = best.get(item.doc.id);
+      if (!existing || item.score > existing.score) best.set(item.doc.id, item);
+    }
+  }
+  return Array.from(best.values())
+    .sort((left, right) => right.score - left.score)
+    .slice(0, limit);
+}
+
 export async function askKnowledge(question: string, options: { topK?: number } = {}): Promise<AiAnswer> {
   const config = aiConfig();
   const topK = options.topK ?? config.topK;
@@ -660,6 +763,12 @@ export async function askKnowledge(question: string, options: { topK?: number } 
 
   if (!trimmed) {
     return { mode: 'retrieval', answer: '', sources: [], notice: '先输入一个问题。' };
+  }
+
+  // 创作类请求在检索前直接拦下：不拉语料、不做 embedding、不调用大模型
+  const intent = detectAskIntent(trimmed);
+  if (intent.blocked) {
+    return { mode: 'retrieval', answer: '', sources: [], notice: intent.notice ?? '' };
   }
 
   const corpus = await fetchCorpus(trimmed);
@@ -672,18 +781,59 @@ export async function askKnowledge(question: string, options: { topK?: number } 
     };
   }
 
-  const lexical = rankDocuments(trimmed, corpus, Math.max(topK * 3, 12));
+  const noHitResult = (): AiAnswer => ({
+    mode: 'retrieval',
+    answer: '',
+    sources: [],
+    notice: '没有检索到相关片段。换个说法或补充关键词再试，例如换成文章中出现的术语。',
+  });
+
+  const candidateLimit = Math.max(topK * 3, 12);
+  let lexical = rankDocuments(trimmed, corpus, candidateLimit);
+  let rewriteNote = '';
   if (!lexical.length) {
-    return {
-      mode: 'retrieval',
-      answer: '',
-      sources: [],
-      notice: '没有检索到相关片段。换个说法或补充关键词再试，例如换成文章中出现的术语。',
-    };
+    if (!isLlmConfigured(config)) return noHitResult();
+
+    // BM25 零命中：让大模型参考文章目录（标题+摘要+正文开头）改写检索词后二次检索（只重试一次）
+    try {
+      const rewriteReply = await callChat(
+        [
+          { role: 'system', content: REWRITE_SYSTEM_PROMPT },
+          { role: 'user', content: `文章目录：\n${buildRewriteCatalog(corpus)}\n\n用户问题：${trimmed}` },
+        ],
+        config,
+      );
+      const rewrittenQueries = parseRewriteQueries(rewriteReply);
+      if (rewrittenQueries.length > 0) {
+        const groups = rewrittenQueries.map((queryTerm) => rankDocuments(queryTerm, corpus, candidateLimit));
+        lexical = mergeRankedDocs(groups, candidateLimit);
+        if (lexical.length) rewriteNote = '原始问题未直接命中，已用模型改写检索词后重试。';
+      }
+    } catch (error) {
+      console.warn('检索词改写失败，保持无命中结果:', describeAiError(error));
+    }
+    if (!lexical.length) return noHitResult();
   }
 
   const ranked = (await semanticRerank(trimmed, lexical, config)).slice(0, topK);
   const sources = ranked.map((item) => buildSource(item, trimmed));
+  // 本次实际传给模型的资料文本：前置证据判断与后置定义句检查都只看它，不读取其它文章
+  const context = buildModelSourceText(ranked.map((item) => item.doc));
+  const timeHint = buildTimeGroundingHint(trimmed, context);
+
+  // 回答前证据闸门：定义/解释类问题必须能在本次资料里找到对应定义，否则直接拒答（不调用大模型）
+  const definitionAsk = detectDefinitionQuestion(trimmed);
+  if (definitionAsk.isDefinition) {
+    const evidence = hasDefinitionEvidence(definitionAsk.concepts, context);
+    if (!evidence.ok) {
+      return {
+        mode: 'retrieval',
+        answer: '资料中没有提供相关信息。',
+        sources,
+        notice: '检索到的资料只提到相关名词，没有给出定义或解释，已直接拒答（未调用大模型）。',
+      };
+    }
+  }
 
   if (!isLlmConfigured(config)) {
     return {
@@ -694,38 +844,74 @@ export async function askKnowledge(question: string, options: { topK?: number } 
     };
   }
 
-  const context = ranked
-    .map(
-      (item, index) =>
-        `[${index + 1}] 标题：${item.doc.title}\n作者：${item.doc.author_name || '佚名'}\n摘要：${item.doc.summary}\n正文：${stripMarkdown(item.doc.content).slice(0, 1200)}`,
-    )
-    .join('\n\n');
-
   try {
+    const systemPrompt =
+      '你是 KnowledgeHub 的知识库助手。只能依据用户提供的资料片段中明确写到的内容回答，禁止补充资料之外的事实、常识或推测。' +
+      '资料以 [1]、[2] 编号。回答用中文，先给结论再给依据；用 [1]、[2] 这样的数字标注来源（例如句末写 [1]），不要输出 [编号] 字样。' +
+      '回答前先核对资料原句：资料只出现名词、没有给出解释或定义时，不得输出该名词的定义、缩写、用途等任何解释性内容，也不能先按常识回答再补充资料不足。' +
+      '如果资料只提到某个名词、没有给出解释或定义，不要用你已有的常识补全，直接说明“资料中没有提供相关信息”。' +
+      '如果资料不足以回答问题，直接说明“资料中没有提供相关信息”，不要猜测。' +
+      '引用编号只能标在资料明确支持的内容之后；推测、常识补充和创作内容不得标注引用，也不得伪装成知识库证据。' +
+      '引用归属要逐条对应：引用编号只能标在明确写出该事实的来源之后，不得把其他来源的事实挂到没写该事实的来源上；“资料[n]中提到……”必须确保来源[n]确实写了这件事；同一句包含多个来源时分别对应标注。' +
+      '多个来源说法不一致时（如一篇写“大一”、另一篇写“大二”），先如实并列各来源说法，再谨慎归纳共同点（如“在校大学生（大一/大二）”），不要只挑其中一个当作共同结论。' +
+      '涉及时间与计划：只能使用资料中明确写到的时间（如“寒假”就保留“寒假”），不得把资料里的时间词改写成其他节假日或具体日期；资料只写“计划/打算/决定/想”时不得说成已经发生；资料没有给出具体时间时，要明确说明资料没有提供具体时间，同时回答资料明确写到的部分，不要整题拒答。' +
+      (timeHint ? `\n${timeHint}` : '');
     const answer = await callChat(
       [
-        {
-          role: 'system',
-          content:
-            '你是 KnowledgeHub 的知识库助手。只能依据用户提供的资料片段回答，禁止补充资料之外的事实。' +
-            '资料以 [1]、[2] 编号。回答用中文，先给结论再给依据，并在句末用 [编号] 标注来源。' +
-            '如果资料不足以回答，直接说明“资料中没有相关内容”，不要猜测。',
-        },
+        { role: 'system', content: systemPrompt },
         { role: 'user', content: `资料：\n${context}\n\n问题：${trimmed}` },
       ],
       config,
     );
-    // 引用编号逐个核对：越界的直接删掉，避免点开来源对不上
+
+    // 回答后置检查：出现资料中没有定义证据的定义句时，整段替换为拒答
+    const unsupported = findUnsupportedDefinitionSentences(answer, context);
+    if (unsupported.length > 0) {
+      return {
+        mode: 'retrieval',
+        answer: '资料中没有提供相关信息。',
+        sources,
+        notice: buildAnswerNotice({
+          sourceCount: sources.length,
+          model: config.model,
+          removed: 0,
+          valid: 0,
+          insufficient: true,
+          replaced: true,
+        }),
+      };
+    }
+
+    // 引用编号逐个核对：越界、占位符与无依据句的引用会被清理，避免点开来源对不上
     const checked = sanitizeCitations(answer, sources.length);
-    const noticeParts = [`回答基于检索到的 ${ranked.length} 篇资料，由 ${config.model} 生成，请以原文为准。`];
-    if (checked.removed) noticeParts.push(`已移除 ${checked.removed} 处不存在的引用编号。`);
-    if (!checked.valid) noticeParts.push('模型没有标注引用编号，请对照下方来源自行核对。');
+    const refusal = resolveRefusalKind(checked.text, { externalRealtime: intent.kind === 'external_realtime' });
+    const notice = buildAnswerNotice({
+      sourceCount: sources.length,
+      model: config.model,
+      removed: checked.removed,
+      valid: checked.valid,
+      insufficient: refusal === 'insufficient',
+      capabilityRefusal: refusal === 'capability',
+      replaced: false,
+    });
+
+    // 窄范围归属提示（不删正文/不改引用）：仅当回答出现“资料[n]中提到…”且断言与来源[n]无字面交集时，在 notice 里提醒核对
+    const sourceTexts = ranked.map((item) => {
+      const doc = item.doc;
+      return `${doc.title}\n${doc.summary ?? ''}\n${stripMarkdown(doc.content ?? '').slice(0, 1200)}`;
+    });
+    const misattributions = findPossibleMisattributions(checked.text, sourceTexts);
+    const attributionWarning = misattributions.length
+      ? `检测到可能的引用归属问题（${misattributions
+          .map((item) => `资料[${item.sourceIndex}]中的“${item.claim.slice(0, 30)}”`)
+          .join('、')}未在对应来源中找到足够的字面依据），请对照原文核实。`
+      : '';
 
     return {
       mode: 'llm',
       answer: checked.text,
       sources,
-      notice: noticeParts.join(''),
+      notice: `${notice}${rewriteNote}${attributionWarning}`,
     };
   } catch (error) {
     console.error('大模型调用失败:', describeAiError(error), error);
@@ -733,7 +919,7 @@ export async function askKnowledge(question: string, options: { topK?: number } 
       mode: 'retrieval',
       answer: retrievalExcerpt(ranked, trimmed),
       sources,
-      notice: `大模型调用失败（${describeAiError(error)}），已退回为检索结果摘录。`,
+      notice: `大模型调用失败（${describeAiError(error)}），已退回为检索结果摘录。${rewriteNote}`,
     };
   }
 }
